@@ -1,10 +1,10 @@
 # Compiler and flags
 CXX      := g++
 CXXFLAGS := -std=c++17 -pthread -Wall -Wextra -O2
-LDFLAGS  := -pthread
+LDFLAGS  := -pthread -lncurses
 
 # Project layout
-SRC_DIRS := . core cryptography network
+SRC_DIRS := . core cryptography network ui
 SRCS     := $(foreach dir,$(SRC_DIRS),$(wildcard $(dir)/*.cpp))
 OBJS     := $(SRCS:.cpp=.o)
 DEPS     := $(OBJS:.o=.d)

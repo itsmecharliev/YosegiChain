@@ -15,8 +15,9 @@
 using namespace std;
 
 // Initiate
-P2PServer::P2PServer(Blockchain& chain, uint16_t listenPort)
+P2PServer::P2PServer(Blockchain& chain, EventLog& events, uint16_t listenPort)
   : Chain(chain),
+  Events(events),
     ListenPort(listenPort),
     ListenFd(-1),
     Running(false)
@@ -57,7 +58,8 @@ void P2PServer::ListenLoop() {
   // create TCP Socket
   ListenFd = socket(AF_INET, SOCK_STREAM, 0);
   if (ListenFd < 0) {
-    cerr << "p2p socket failed: " << strerror(errno) << endl;
+    //cerr << "p2p socket failed: " << strerror(errno) << endl;
+    Events.Add("p2p socket failed: " + string(strerror(errno)));
 
     return;
   }
@@ -74,8 +76,10 @@ void P2PServer::ListenLoop() {
 
   // bind
   if (::bind(ListenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-    cerr << "p2p port bind fail "
-      << ListenPort << ": " << strerror(errno) << endl;
+    //cerr << "p2p port bind fail "
+    //  << ListenPort << ": " << strerror(errno) << endl;
+    Events.Add("p2p port bind fail " + to_string(ListenPort) +
+        ": " + string(strerror(errno)));
 
     close(ListenFd);
     ListenFd = -1;
@@ -84,7 +88,8 @@ void P2PServer::ListenLoop() {
 
   // listen
   if (listen(ListenFd, 8) < 0) { // set at 8 for my demo. for real world, set to SOMAXCONN
-    cerr << "p2p listen failed: " << strerror(errno) << endl;
+    //cerr << "p2p listen failed: " << strerror(errno) << endl;
+    Events.Add("p2p listen failed: " + string(strerror(errno)));
 
     close(ListenFd);
     ListenFd = -1;
@@ -92,7 +97,8 @@ void P2PServer::ListenLoop() {
   }
 
   // display address and port information
-  cout << "p2p listening on 0.0.0.0: " << ListenPort << endl;
+  //cout << "p2p listening on 0.0.0.0: " << ListenPort << endl;
+  Events.Add("p2p listening on 0.0.0.0: " + to_string(ListenPort));
 
   // accept loop
   while (Running.load()) {
@@ -110,7 +116,8 @@ void P2PServer::ListenLoop() {
 
     // register connection
     AddPeer(fd, inet_ntoa(peerAddr.sin_addr));
-    cout << "p2p inbound peer from: " << inet_ntoa(peerAddr.sin_addr) << endl;
+    //cout << "p2p inbound peer from: " << inet_ntoa(peerAddr.sin_addr) << endl;
+    Events.Add("p2p inbound peer from: " + string(inet_ntoa(peerAddr.sin_addr)));
 
     // bidirectional sync
     SendFrame(fd, MakeFrame(MessageType::GetBlocks, ""));
@@ -144,7 +151,8 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
 
   // register connection
   AddPeer(fd, ip + ":" + to_string(port));
-  cout << "p2p outbound peer " << ip << ":" << port << "\n";
+  //cout << "p2p outbound peer " << ip << ":" << port << "\n";
+  Events.Add("p2p outbound peer " + ip + ":" + to_string(port));
 
   // sync chain on connect
   SendFrame(fd, MakeFrame(MessageType::GetBlocks, ""));
@@ -224,7 +232,8 @@ void P2PServer::HandleConnection(int fd) {
   string name = PeerName(fd);
   RemovePeer(fd);
   close(fd);
-  cout << "p2p peer disconnected (" << name << ")" << endl;
+  //cout << "p2p peer disconnected (" << name << ")" << endl;
+  Events.Add("p2p peer disconnected (" + name + ")");
 }
 
 void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pendingBlocks) {
@@ -246,9 +255,12 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
           // silence duplicate rejection noise
           if (block.GetIndex() <= snapshot.back().GetIndex()) break;
 
-          cout << "p2p accepted block " << block.GetIndex() << endl;
-          cout << "chain now: " << snapshot.size() << " blocks, tip "
-              << snapshot.back().GetHash().substr(0, 16) << "..." << endl;
+          //cout << "p2p accepted block " << block.GetIndex() << endl;
+          //cout << "chain now: " << snapshot.size() << " blocks, tip "
+          //    << snapshot.back().GetHash().substr(0, 16) << "..." << endl;
+          Events.Add("p2p accepted block " + to_string(block.GetIndex())
+              + "chain now: " + to_string(snapshot.size()) + " blocks, tip "
+              + snapshot.back().GetHash().substr(0, 16) + "...");
         }
 
         break;
@@ -276,9 +288,12 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
         // validate peer chain. invalid chain is never adopted.
         auto result = Blockchain::ValidateChain(peerChain);
         if (!result.valid) {
-          cerr << "p2p rejected chain from " << PeerName(fd)
-               << ": block #" << result.failedIndex
-               << " failed: " << result.reason << "\n";
+          //cerr << "p2p rejected chain from " << PeerName(fd)
+          //     << ": block #" << result.failedIndex
+          //     << " failed: " << result.reason << "\n";
+          Events.Add("p2p rejected chain from " + PeerName(fd)
+               + ": block #" + to_string(result.failedIndex)
+               + " failed: " + result.reason);
           break;
         }
 
@@ -286,12 +301,16 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
         auto local = Chain.Snapshot();
         auto localResult = Blockchain::ValidateChain(local);
         if(!localResult.valid) {
-          cerr << "p2p local chain invalid (block #" << localResult.failedIndex
-               << ": " << localResult.reason << "). adopting peer chain from "
-               << PeerName(fd) << "\n";
+          //cerr << "p2p local chain invalid (block #" << localResult.failedIndex
+          //     << ": " << localResult.reason << "). adopting peer chain from "
+          //     << PeerName(fd) << "\n";
+          Events.Add("p2p local chain invalid (block #" + to_string(localResult.failedIndex)
+               + ": " + localResult.reason + "). adopting peer chain from " + PeerName(fd));
           if (Chain.ReplaceChain(std::move(peerChain))) {
-            cout << "p2p adopted chain from " << PeerName(fd)
-                 << ": now " << Chain.Snapshot().size() << " blocks\n";
+            //cout << "p2p adopted chain from " << PeerName(fd)
+            //     << ": now " << Chain.Snapshot().size() << " blocks\n";
+            Events.Add("p2p adopted chain from " + PeerName(fd)
+                 + ": now " + to_string(Chain.Snapshot().size()) + " blocks");
           }
           break;
         }
@@ -305,8 +324,10 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
           if (peerChain.back().GetHash() == local.back().GetHash()) { break; }
 
           // same length + different tip
-          cout << "p2p tie (" << local.size() << " blocks each, different tips) from "
-               << PeerName(fd) << ". keeping local\n";
+          //cout << "p2p tie (" << local.size() << " blocks each, different tips) from "
+          //     << PeerName(fd) << ". keeping local\n";
+          Events.Add("p2p tie (" + to_string(local.size()) + " blocks each, different tips) from "
+               + PeerName(fd) + ". keeping local");
           break;
         }
         // locate point of fork
@@ -317,24 +338,28 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
         { ++forkPoint; }
         // peer longer
         for (size_t i = forkPoint; i < local.size(); ++i) {
-          cout << "p2p orphaning local block #" << local[i].GetIndex() << endl;
+          //cout << "p2p orphaning local block #" << local[i].GetIndex() << endl;
+          Events.Add("p2p orphaning local block #" + to_string(local[i].GetIndex()));
         }
         if (Chain.ReplaceChain(std::move(peerChain))) {
-          cout << "p2p adopted chain from " << PeerName(fd)
-               << ": now " << Chain.Snapshot().size() << " blocks\n";
+          //cout << "p2p adopted chain from " << PeerName(fd)
+          //     << ": now " << Chain.Snapshot().size() << " blocks\n";
+          Events.Add("p2p adopted chain from " + PeerName(fd)
+               + ": now " + to_string(Chain.Snapshot().size()) + " blocks");
         }
         break;
       }
       // unknown message type byte
       default:
-        cerr << "p2p unknown message type byte: " << frame[0] << endl;
+        //cerr << "p2p unknown message type byte: " << frame[0] << endl;
+        Events.Add("p2p unknown message type byte: " + string(1, frame[0]));
         break;
     }
   }
   catch (const std::exception& e) {
-    cerr << "p2p dropped malformed frame from " <<PeerName(fd)
-        << ": " << e.what() << "\n";
-  }
+    //cerr << "p2p dropped malformed frame from " << PeerName(fd)
+    //    << ": " << e.what() << "\n";
+    Events.Add("p2p dropped malformed frame from " + PeerName(fd) + ": " + e.what()); }
 }
 
 // snapshot of connected peers

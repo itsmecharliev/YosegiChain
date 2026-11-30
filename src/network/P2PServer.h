@@ -9,10 +9,11 @@
 #include <map>  // mapping fd -> ip:port
 #include "../core/Block.h"
 #include "../core/Blockchain.h"
+#include "../core/EventLog.h"
 
 class P2PServer {
   public:
-    P2PServer(Blockchain& chain, uint16_t listenPort);
+    P2PServer(Blockchain& chain, EventLog& events, uint16_t listenPort);
     ~P2PServer(); // destructor
 
     void Start();
@@ -29,6 +30,7 @@ class P2PServer {
 
   private:
     Blockchain& Chain;
+    EventLog & Events;
     uint16_t ListenPort;
     int ListenFd;
     std::atomic<bool> Running;
