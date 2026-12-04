@@ -2,6 +2,7 @@
 #include "./network/P2PServer.h"
 #include "./core/ChainStore.h"
 #include "./core/EventLog.h"
+#include "./ui/Dashboard.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -12,13 +13,14 @@
 #include <stdexcept>
 #include <cctype>
 #include <fstream>
+#include <vector>
 
 using namespace std;
 
 // prototypes
 static uint16_t ParsePort(const char* s);
+static int RunPlainMenu(Blockchain&, P2PServer&, EventLog&, const std::string&, uint16_t, const std::string&);
 static void MineOne(Blockchain& chain, P2PServer& p2p, EventLog& events);
-//static void PrintChain(const vector<Block> & chain, bool detailed);
 static void ExportChain(const vector<Block>& chain, uint16_t port, EventLog& events);
 static void DoView(Blockchain& chain, const string& input, EventLog& events);
 static void DoSync(P2PServer& p2p, EventLog& events);
@@ -29,22 +31,35 @@ static void DoCheck(Blockchain& chain, EventLog& events);
 static void DoReload(Blockchain& chain, const string& chainPath, EventLog& events);
 
 int main(int argc, char** argv) {
-  if (argc != 5) {
+  // look for ncurses flag
+  bool useNcurses = false;
+  vector<string> args;
+  args.push_back(argv[0]);
+  for (int i = 1; i < argc; ++i) {
+    string a = argv[i];
+    if (a == "-nc") { useNcurses = true; }
+    else { args.push_back(a); }
+  }
+
+  // verify proper arguments
+  if (args.size() != 5) {
     cerr << "Usage: " << argv[0]
-         << " <your_ip> <your_port> <peer_ip> <peer_port>\n"
+         << " [-nc] <your_ip> <your_port> <peer_ip> <peer_port>\n"
+         << "  -nc: use ncurses dashboard (default: plain menu)\n"
          << "Example (Laptop A): " << argv[0] << " 192.168.1.10 6001 192.168.1.11 6002\n"
-         << "Example (Laptop B): " << argv[0] << " 192.168.1.11 6002 192.168.1.10 6001\n";
+         << "Example (Laptop B): " << argv[0] << " -nc 192.168.1.11 6002 192.168.1.10 6001\n";
+
     return 1;
   }
 
-  string myIp = argv[1];
+  string myIp = args[1];
   uint16_t myPort;
-  string peerIp = argv[3];
+  string peerIp = args[3];
   uint16_t peerPort;
 
   try {
-    myPort = ParsePort(argv[2]);
-    peerPort = ParsePort(argv[4]);
+    myPort = ParsePort(args[2].c_str());
+    peerPort = ParsePort(args[4].c_str());
   }
   catch (const exception& e) {
     cerr << "error: " << e.what() << "\n";
@@ -70,78 +85,17 @@ int main(int argc, char** argv) {
   });
   dialer.detach();
 
-  // Simple CLI mining loop for the demo.
-  /*
-  string input;
-  while (true) {
-    cout << "\nPress ENTER to mine a block ('q' to quit): ";
-    if (!getline(cin, input)) break;
-    if (input == "q") break;
+  int rc;
 
-    // update local blockchain
-    auto snapshot = chain.Snapshot();
-    uint32_t nextIndex = snapshot.empty() ? 1 : snapshot.back().GetIndex() + 1;
-
-    Block block(nextIndex, "Block " + to_string(nextIndex) + " Data");
-    chain.AddBlock(block);
-
-    Block tip = chain.Snapshot().back();
-    p2p.BroadcastNewBlock(tip);
-
-    cout << "[node] mined block " << nextIndex << endl;
-    cout << "this Hash: " << tip.GetHash().substr(0, 16) << "..." << endl;
-    cout << "prevHash:  " << tip.prevHash.substr(0, 16) << "..." << endl;
+  if (useNcurses) {
+    rc = RunNcursesDashboard(chain, p2p, events, myIp, myPort, chainPath);
   }
-  */
-
-  string input;
-  while (true) {
-    cout << "\n"
-         << "[M]ine [V]iew [S]ync [P]eers [I]nfo "
-         << "[E]xport [C]heck [R]eload [Q]uit" << endl;
-    if (!getline(cin, input)) break;
-    if (input == "q") break;
-
-    // store user decision
-    char c = static_cast<char>(tolower(static_cast<unsigned char>(input[0])));
- 
-    switch (c) {
-      case 'm': 
-        MineOne(chain, p2p, events);
-        break;
-      case 'v': 
-        DoView(chain, input, events);
-        break;
-      case 's':
-        DoSync(p2p, events);
-        break;
-      case 'p':
-        DoPeers(p2p, events);
-        break;
-      case'i':
-        DoInfo(chain, p2p, myIp, myPort, events);
-        break;
-      case 'e':
-        DoExport(chain, myPort, events);
-        break;
-      case 'c':
-        DoCheck(chain, events);
-        break;
-      case 'r':
-        DoReload(chain, chainPath, events);
-        break;
-      case 'q':
-        p2p.Stop();
-        return 0;
-      default:
-        cout << "unknown command: " << input << "\n";
-        break;
-    }
+  else {
+    rc = RunPlainMenu(chain, p2p, events, myIp, myPort, chainPath);
   }
-
 
   p2p.Stop();
-  return 0;
+  return rc;
 }
 
 // helper to deal with improper characters in arguments
@@ -160,6 +114,35 @@ static uint16_t ParsePort(const char* s) {
   return static_cast<uint16_t>(v);
 }
 
+static int RunPlainMenu(Blockchain& chain, P2PServer& p2p, EventLog& events,
+                        const string& myIp, uint16_t myPort, const string& chainPath) {
+  string input;
+
+  while (true) {
+    cout << "\n[M]ine [V]iew [S]ync [P]eers [I]nfo "
+         << "[E]xport [C]heck [R]eload [Q]uit\n> ";
+
+    if (!getline(cin, input)) break;
+    if (input.empty()) continue;
+
+    char c = static_cast<char>(tolower(static_cast<unsigned char>(input[0])));
+    switch (c) {
+      case 'm': MineOne(chain, p2p, events); break;
+      case 'v': DoView(chain, input, events); break;
+      case 's': DoSync(p2p, events); break;
+      case 'p': DoPeers(p2p, events); break;
+      case 'i': DoInfo(chain, p2p, myIp, myPort, events); break;
+      case 'e': DoExport(chain, myPort, events); break;
+      case 'c': DoCheck(chain, events); break;
+      case 'r': DoReload(chain, chainPath, events); break;
+      case 'q': return 0;
+      default:  events.Add("unknown command: " + input); break;
+    }
+  }
+
+  return 0;
+}
+
 // [M]ine: mine one block
 static void MineOne(Blockchain& chain, P2PServer& p2p, EventLog& events) {
   // update local blockchain
@@ -172,44 +155,10 @@ static void MineOne(Blockchain& chain, P2PServer& p2p, EventLog& events) {
   Block tip = chain.Snapshot().back();
   p2p.BroadcastNewBlock(tip);
 
-  //cout << "[node] mined block " << nextIndex << endl;
-  //cout << "this Hash: " << tip.GetHash().substr(0, 16) << "..." << endl;
-  //cout << "prevHash:  " << tip.prevHash.substr(0, 16) << "..." << endl;
-
   events.Add("[node] mined block " + to_string(nextIndex) + "\n"
   + "this Hash: " + tip.GetHash().substr(0, 16) + "...\n"
   + "prevHash:  " + tip.prevHash.substr(0, 16) + "...\n");
 }
-
-/*
-// [P]eers: prints the chain
-static void PrintChain(const vector<Block> & chain, bool detailed) {
-  if (chain.empty()) {
-    cout << "chain is empty" << endl;
-    return;
-  }
-
-  if (!detailed) {
-    cout << "chain (" << chain.size() << " blocks):" << endl;
-    for (const auto& b : chain) {
-      cout << " #" << b.GetIndex()
-           << " hash " << b.GetHash().substr(0, 16) << "..."
-           << " prev " << b.prevHash.substr(0, 16) << "..."
-           << " data \"" << b.GetData() << "\"\n";
-    }
-  }
-  else {
-    for (const auto& b : chain) {
-      cout << "block #" << b.GetIndex() << ":" << endl
-           << " time:     " << b.GetTime() << endl
-           << " nonce:    " << b.GetNonce() << endl
-           << " prevHash: " << b.prevHash << endl
-           << " data:       " << b.GetData() << endl
-           << " hash:     " << b.GetHash() << endl;
-    }
-  }
-}
-*/
 
 // Write human-readable dump to export_<port>_<ts>.txt
 static void ExportChain(const vector<Block>& chain, uint16_t port, EventLog& events) {
@@ -237,7 +186,6 @@ static void ExportChain(const vector<Block>& chain, uint16_t port, EventLog& eve
   //cout << "[export] wrote " << chain.size() << " blocks to " << filename << endl;
   events.Add("[export] wrote " + to_string(chain.size()) + " blocks to " + filename);
 }
-
 
 // '[V]iew': compact chain, '[V] <n>': detailed block n
 static void DoView(Blockchain& chain, const string& input, EventLog& events) {
