@@ -201,11 +201,24 @@ void P2PServer::AddPeer(int fd, const string& addr) {
 
 // drop finished connection
 void P2PServer::RemovePeer(int fd) {
+  {
     lock_guard<mutex> lock(PeersMutex);
     Peers.erase(fd);
+  }
+  {
+    lock_guard<mutex> lock(FdToRealAddressMutex);
+    FdToRealAddress.erase(fd);
+  }
 }
 
 string P2PServer::PeerName(int fd) {
+  // prefer advertised address "ip:port" over "ip"
+  {
+    std::lock_guard<mutex> lock(FdToRealAddressMutex);
+    auto it = FdToRealAddress.find(fd);
+    if (it != FdToRealAddress.end()) return it->second;
+  }
+  // fallback
   std::lock_guard<mutex> lock(PeersMutex);
   auto it = Peers.find(fd);
   if (it == Peers.end()) return "fd " + to_string(fd);
@@ -263,8 +276,8 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
           if (block.GetIndex() <= snapshot.back().GetIndex()) break;
 
           Events.Add("p2p accepted block " + to_string(block.GetIndex())
-              + "chain now: " + to_string(snapshot.size()) + " blocks, tip "
-              + snapshot.back().GetHash().substr(0, 16) + "...");
+              + " (chain now: " + to_string(snapshot.size()) + " blocks, tip "
+              + snapshot.back().GetHash().substr(0, 16) + "...)");
         }
 
         break;
@@ -356,7 +369,20 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
 
           // skip self, already known, or already connected
           if (addr == MyAddress)   { continue; }
-          if (first) { AddKnownPeer(addr); first=false; continue; }
+
+          // send advertised address
+          if (first) {
+            {
+              std::lock_guard<std::mutex> lock(FdToRealAddressMutex);
+              FdToRealAddress[fd] = addr;
+            }
+            AddKnownPeer(addr);
+            first = false;
+            continue;
+          }
+          first = false;
+
+          // gossip target. skip if already connected, else record and dial in background
           if (IsConnected(addr))   { continue; }
           if (!AddKnownPeer(addr)) { continue; }
 

@@ -43,6 +43,11 @@ class P2PServer {
     std::map<int, std::string> Peers;
     std::mutex PeersMutex;
 
+    // advertised "ip:port"
+    std::map<int, std::string> FdToRealAddress;
+    std::mutex FdToRealAddressMutex;
+
+    // network ring gossip
     std::set<std::string> KnownPeers;
     std::mutex KnownPeersMutex;
     std::string PeerListPayload();
