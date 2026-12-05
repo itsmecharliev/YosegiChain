@@ -1,6 +1,6 @@
 # CSCI 490 Capstone: Yosegi Chain
 A minimal Proof-of-Work blockchain implemented in C++17.
-It program has peer-to-peer networking, persistent storage, fork resolution, and an ncurses dashboard.
+The program has peer-to-peer networking, persistent storage, fork resolution, and an ncurses dashboard.
 
 This capstone project is designed to demonstrate: distributed consensus, network protocol design, concurrent systems in C++, and terminal UI development.
 
@@ -19,37 +19,37 @@ The name is based on yosegi-zaiku, a Japanese mosaic woodwork technique develope
 ## Quick Start
 This program is currently primarily supporting Linux only. macOS may work but not fully supported.
 
-### Requirements:
+#### Requirements:
 C++17 Compiler, POSIC (macOS/Linux), ncurses (`-nc`)
 
-### Dependencies recommended:
+#### Dependencies recommended:
 g++, make
 
-## To make:
+#### To make:
 Make sure your current directory is inside the 'src/' folder.
 ```cd src/```
 
-### Makefile
+#### Makefile
 Make sure you have the 'make' dependency.
 Run ```make```
 
-### One liner compile without 'make':
+#### One liner compile without 'make':
 ```
 g++ -std=c++17 -pthread -lncurses -O2 -Wall -Wextra main.cpp core/*.cpp cryptography/*.cpp network/*.cpp ui/*.cpp -o TestChain
 ```
 
-### Arguments:
+#### Arguments:
 ```<your_ip> <your_port> <peer_ip> <peer_port>```
 
-### nCurses
+#### nCurses
 To us ncurses dashboard, include flag ```-nc```
 
-### How to run 2 nodes:
+#### How to run 2 nodes:
 (These are example IPs)\
   ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```\
   ```./TestChain 127.0.0.1 6002 127.0.0.1 6001```
 
-### How to 4 nodes:
+#### How to 4 nodes:
 (These are example IPs)\
   ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```\
   ```./TestChain 127.0.0.1 6002 127.0.0.1 6003```\
@@ -58,7 +58,7 @@ To us ncurses dashboard, include flag ```-nc```
 
 Each node starts with one seed peer. The gossip will connect the nodes together. To see the peers in the plain menu, use `p`. For the nCurses dashboard, it currently only shows the seed peer connection.
 
-### File layout
+## File layout
 ```bash
 src/
 ├── Makefile
@@ -87,12 +87,18 @@ src/
 ```
 
 ## Design Choices
-### Hardcoded Genesis block
-### NDJSON for Persistence and `|`-delimited wire
-### Validation before length comparison
-### Ties keeping local chain
-### Atomic writes
-### Eventlog instead of cout
+#### Hardcoded Genesis block
+For demo purposes, having a fixed gensis allowed better tamper detection and fork resolution demonstrations. Bitcoin also has a hardcoded gensis block.
+#### NDJSON for Persistence and `|`-delimited wire
+NDJSON made it easy to parse and implement atomic writes. The choice in delimitation characters was for a character that does not easily conflict with other characters I write (i.e. `:` for ports and so on).
+#### Validation before length comparison
+I chose to adopt a valid chain first and foremost. There is a case where a valid short chain is compared to a long invalid chain, in that case we keep the valid chain. Due to that, I chose to just prioritize validation before length comparison.
+#### Ties keeping local chain
+Upon pondering, I realized that a block takes a large amount of time to mine in production-grade blockchains. That means, we can easily keep local chain until a node presents a longer valid chain. A single additional block being mined that results in another tie is unlikely due to set difficulty in production-grade blockchains.
+#### Atomic writes
+This helps deal with crahes mid-write. The initial thought was due to my development setup. As I primarily tested with emulated VMs(developed on ARM with testing on X86_64), I wanted to make sure potential node crashes would not cause an issue.
+#### EventLog instead of cout
+The default menu is the interactive terminal menu. To simplify the output storing, I have it pushed to an EventLog that can be accessed by both the plain menu and nCurses dashboard.
 
 ## Project Structure and Timeline
 1. **Learning** - Tutorial by Dave Nash and further research into Blockchain to understand how things work.
@@ -100,7 +106,7 @@ src/
 3. **Small applicatoin** - Build own basic single mining node application where chain only exists during application runtime.
 3. **Two Node Network Mining** - Build p2p network where the in-memory chain can be mined by 2 nodes.
 4. **Persistence** - NDJSON, atomic writes, genesis hardcoded to start of semester
-5. **Validation / Tamper Detection** - `ValidatgeChain`, `BlocksEnd` protocol, malformed-frame handling
+5. **Validation / Tamper Detection** - `ValidateChain`, `BlocksEnd` protocol, malformed-frame handling
 6. **Fork Resolution** - validate-before-adopt, orphan logging, tie handling
 7. **Interactive terminal menu** - 9 actions, plain UI
 8. **Peer Gossip** - `PeerList` message, ring topology, auto-mesh
@@ -121,9 +127,7 @@ The goal is to demonstrate the *mechanics* (PoW, validation, force choice, gossi
 MIT
 
 ## Acknowledgements
--The initial creation of this code started off as a tutorial by Dave Nash
+- The initial creation of this code started off as a tutorial by Dave Nash
 in his [BUILD A BLOCKCHAIN WITH C++](https://davenash.com/2017/10/build-a-blockchain-with-c/) tutorial.
-
--[SHA256-256 implementation:](https://www.zedwood.com/article/cpp-sha256-function) Imported from zedwood.
-
+- [SHA256-256 implementation:](https://www.zedwood.com/article/cpp-sha256-function) Imported from zedwood.
 - Bitcoin's genesis block design as inspiration for hardcoded genesis
