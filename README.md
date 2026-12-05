@@ -1,39 +1,125 @@
 # CSCI 490 Capstone: Yosegi Chain
-A minimal peer-to-peer blockchain implemented in C++17.
-This program is designed to demonstrate cross-host block propagation and chain synchronization over a real network.
+A minimal Proof-of-Work blockchain implemented in C++17.
+It program has peer-to-peer networking, persistent storage, fork resolution, and an ncurses dashboard.
 
+This capstone project is designed to demonstrate: distributed consensus, network protocol design, concurrent systems in C++, and terminal UI development.
+
+#### Why the name?
 The name is based on yosegi-zaiku, a Japanese mosaic woodwork technique developed in Hakone, Japan during the Edo period. The technique utilizes the natural colors of various trees to create complex patterns.
 
-## How to compile and run:
-This program is currently primarily supporting Linux only.
-### Dependencies needed:
+## Features
+- **Proof-of-Work Mining** - SHA-256, fixed difficulty (3 leading zeros)
+- **Persistent Storage** - NDJSON, atomic writes, crash-safe
+- **P2P Networking** - TCP, custom frame protocol, bidirectional sync
+- **Fork Resolution** - longest-valid-chain, validate-before-adopt, orphan logging
+- **Tamper Detection** - full chain validation, per-block failure reporting
+- **Interactive Menu** - plain terminal UI with 9 actions
+- **Optional nCurses Dashboard** - live panes for chain, peers, events
+
+## Quick Start
+This program is currently primarily supporting Linux only. macOS may work but not fully supported.
+
+### Requirements:
+C++17 Compiler, POSIC (macOS/Linux), ncurses (`-nc`)
+
+### Dependencies recommended:
 g++, make
+
 ## To make:
 Make sure your current directory is inside the 'src/' folder.
 ```cd src/```
+
 ### Makefile
 Make sure you have the 'make' dependency.
 Run ```make```
+
 ### One liner compile without 'make':
-```g++ -std=c++17 -pthread -O2 -Wall -Wextra main.cpp core/*.cpp cryptography/*.cpp network/*.cpp -o TestChain```
-
-### How to Run:
 ```
-./TestChain <your_ip> <your_port> <peer_ip> <peer_port>
+g++ -std=c++17 -pthread -lncurses -O2 -Wall -Wextra main.cpp core/*.cpp cryptography/*.cpp network/*.cpp ui/*.cpp -o TestChain
 ```
 
-### Laptop A
-```
-./TestChain 6001 192.168.1.11 6001
-```
+### Arguments:
+```<your_ip> <your_port> <peer_ip> <peer_port>```
 
-### Laptop B
-```
-./TestChain 6001 192.168.1.10 6001
-```
+### nCurses
+To us ncurses dashboard, include flag ```-nc```
 
-## References
-1. The initial creation of this code started off as a tutorial by Dave Nash
+### How to run 2 nodes:
+(These are example IPs)
+  # ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```
+  # ```./TestChain 127.0.0.1 6002 127.0.0.1 6001```
+
+### How to 4 nodes:
+(These are example IPs)
+  # ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```
+  # ```./TestChain 127.0.0.1 6002 127.0.0.1 6003```
+  # ```./TestChain 127.0.0.1 6003 127.0.0.1 6004```
+  # ```./TestChain 127.0.0.1 6004 127.0.0.1 6001```
+
+Each node starts with one seed peer. The gossip will connect the nodes together. To see the peers in the plain menu, use `p`. For the nCurses dashboard, it currently only shows the seed peer connection.
+
+### File layout
+src/
+├── Makefile
+├── main.cpp
+├── core
+│   ├── Block.cpp
+│   ├── Block.h
+│   ├── Blockchain.cpp
+│   ├── Blockchain.h
+│   ├── ChainStore.cpp
+│   ├── ChainStore.h
+│   ├── EventLog.cpp
+│   └── EventLog.h
+├── cryptography
+│   ├── LICENSE.txt
+│   ├── sha256.cpp
+│   └── sha256.h
+├── network
+│   ├── P2PServer.cpp
+│   ├── P2PServer.h
+│   ├── Protocol.h
+│   └── README.md
+└── ui
+    ├── Dashboard.cpp
+    └── Dashboard.h
+
+## Design Choices
+### Hardcoded Genesis block
+### NDJSON for Persistence and `|`-delimited wire
+### Validation before length comparison
+### Ties keeping local chain
+### Atomic writes
+### Eventlog instead of cout
+
+## Project Structure and Timeline
+1. **Learning** - Tutorial by Dave Nash and further research into Blockchain to understand how things work.
+2. **Basic blockchain structure** - Build blockchain structure of blocks and chains.
+3. **Small applicatoin** - Build own basic single mining node application where chain only exists during application runtime.
+3. **Two Node Network Mining** - Build p2p network where the in-memory chain can be mined by 2 nodes.
+4. **Persistence** - NDJSON, atomic writes, genesis hardcoded to start of semester
+5. **Validation / Tamper Detection** - `ValidatgeChain`, `BlocksEnd` protocol, malformed-frame handling
+6. **Fork Resolution** - validate-before-adopt, orphan logging, tie handling
+7. **Interactive terminal menu** - 9 actions, plain UI
+8. **Peer Gossip** - `PeerList` message, ring topology, auto-mesh
+9. **nCurses Dashboard** - nCurses UI, both modes share `EventLog`
+10. **Testing & Documentation** ***(CURRENT TASK)*** - README, Physical network switch with multiple laptop testing
+
+## Learning Project and Limitations
+This was done as a **learning project** for my Undergraduate Senior Capstone project. This is not a production blockchain software.
+
+Known Limitations:
+- **Fixed difficulty** - YosegiChain has no retargeting. Bitcoin retargets every certain number of blocks.
+- **No transaction pool, wallets, or signatures** - YosegiChain carries strings, not transactions.
+- **No peer authentication** - Any TCP peer can connect within the accessible network and send frames. There are no restrictions as this was purely made for demonstration.
+
+The goal is to demonstrate the *mechanics* (PoW, validation, force choice, gossip, persistence) in readable, from-scratch C++. This is not meant to be production-grade.
+
+## License
+MIT
+
+## Acknowledgements
+-The initial creation of this code started off as a tutorial by Dave Nash
 in his [BUILD A BLOCKCHAIN WITH C++](https://davenash.com/2017/10/build-a-blockchain-with-c/) tutorial.
-
-2. The [SHA256](https://www.zedwood.com/article/cpp-sha256-function) function that I imported is from zedwood.
+-[SHA256-256 implementation:](https://www.zedwood.com/article/cpp-sha256-function) Imported from zedwood.
+- Bitcoin's genesis block design as inspiration for hardcoded genesis
