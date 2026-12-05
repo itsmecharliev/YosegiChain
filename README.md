@@ -45,44 +45,44 @@ g++ -std=c++17 -pthread -lncurses -O2 -Wall -Wextra main.cpp core/*.cpp cryptogr
 To us ncurses dashboard, include flag ```-nc```
 
 ### How to run 2 nodes:
-(These are example IPs)
-  # ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```
-  # ```./TestChain 127.0.0.1 6002 127.0.0.1 6001```
+(These are example IPs)\
+  ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```\
+  ```./TestChain 127.0.0.1 6002 127.0.0.1 6001```
 
 ### How to 4 nodes:
-(These are example IPs)
-  # ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```
-  # ```./TestChain 127.0.0.1 6002 127.0.0.1 6003```
-  # ```./TestChain 127.0.0.1 6003 127.0.0.1 6004```
-  # ```./TestChain 127.0.0.1 6004 127.0.0.1 6001```
+(These are example IPs)\
+  ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```\
+  ```./TestChain 127.0.0.1 6002 127.0.0.1 6003```\
+  ```./TestChain 127.0.0.1 6003 127.0.0.1 6004```\
+  ```./TestChain 127.0.0.1 6004 127.0.0.1 6001```
 
 Each node starts with one seed peer. The gossip will connect the nodes together. To see the peers in the plain menu, use `p`. For the nCurses dashboard, it currently only shows the seed peer connection.
 
 ### File layout
-src/
-├── Makefile
-├── main.cpp
-├── core
-│   ├── Block.cpp
-│   ├── Block.h
-│   ├── Blockchain.cpp
-│   ├── Blockchain.h
-│   ├── ChainStore.cpp
-│   ├── ChainStore.h
-│   ├── EventLog.cpp
-│   └── EventLog.h
-├── cryptography
-│   ├── LICENSE.txt
-│   ├── sha256.cpp
-│   └── sha256.h
-├── network
-│   ├── P2PServer.cpp
-│   ├── P2PServer.h
-│   ├── Protocol.h
-│   └── README.md
-└── ui
-    ├── Dashboard.cpp
-    └── Dashboard.h
+src/\
+├── Makefile\
+├── main.cpp\
+├── core\
+│   ├── Block.cpp\
+│   ├── Block.h\
+│   ├── Blockchain.cpp\
+│   ├── Blockchain.h\
+│   ├── ChainStore.cpp\
+│   ├── ChainStore.h\
+│   ├── EventLog.cpp\
+│   └── EventLog.h\
+├── cryptography\
+│   ├── LICENSE.txt\
+│   ├── sha256.cpp\
+│   └── sha256.h\
+├── network\
+│   ├── P2PServer.cpp\
+│   ├── P2PServer.h\
+│   ├── Protocol.h\
+│   └── README.md\
+└── ui\
+    ├── Dashboard.cpp\
+    └── Dashboard.h\
 
 ## Design Choices
 ### Hardcoded Genesis block
@@ -121,5 +121,7 @@ MIT
 ## Acknowledgements
 -The initial creation of this code started off as a tutorial by Dave Nash
 in his [BUILD A BLOCKCHAIN WITH C++](https://davenash.com/2017/10/build-a-blockchain-with-c/) tutorial.
+
 -[SHA256-256 implementation:](https://www.zedwood.com/article/cpp-sha256-function) Imported from zedwood.
+
 - Bitcoin's genesis block design as inspiration for hardcoded genesis
