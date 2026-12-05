@@ -59,30 +59,32 @@ To us ncurses dashboard, include flag ```-nc```
 Each node starts with one seed peer. The gossip will connect the nodes together. To see the peers in the plain menu, use `p`. For the nCurses dashboard, it currently only shows the seed peer connection.
 
 ### File layout
-src/\
-├── Makefile\
-├── main.cpp\
-├── core\
-│   ├── Block.cpp\
-│   ├── Block.h\
-│   ├── Blockchain.cpp\
-│   ├── Blockchain.h\
-│   ├── ChainStore.cpp\
-│   ├── ChainStore.h\
-│   ├── EventLog.cpp\
-│   └── EventLog.h\
-├── cryptography\
-│   ├── LICENSE.txt\
-│   ├── sha256.cpp\
-│   └── sha256.h\
-├── network\
-│   ├── P2PServer.cpp\
-│   ├── P2PServer.h\
-│   ├── Protocol.h\
-│   └── README.md\
-└── ui\
-    ├── Dashboard.cpp\
-    └── Dashboard.h\
+```bash
+src/
+├── Makefile
+├── main.cpp
+├── core
+│   ├── Block.cpp
+│   ├── Block.h
+│   ├── Blockchain.cpp
+│   ├── Blockchain.h
+│   ├── ChainStore.cpp
+│   ├── ChainStore.h
+│   ├── EventLog.cpp
+│   └── EventLog.h
+├── cryptography
+│   ├── LICENSE.txt
+│   ├── sha256.cpp
+│   └── sha256.h
+├── network
+│   ├── P2PServer.cpp
+│   ├── P2PServer.h
+│   ├── Protocol.h
+│   └── README.md
+└── ui
+    ├── Dashboard.cpp
+    └── Dashboard.h
+```
 
 ## Design Choices
 ### Hardcoded Genesis block
