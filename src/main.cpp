@@ -27,7 +27,7 @@ static void DoSync(P2PServer& p2p, EventLog& events);
 static void DoPeers(P2PServer& p2p, EventLog& events);
 static void DoInfo(Blockchain& chain, P2PServer& p2p, const string& myIp, uint16_t myPort, EventLog& events);
 static void DoExport(Blockchain& chain, uint16_t myPort, EventLog& events);
-static void DoCheck(Blockchain& chain, EventLog& events);
+static void DoCheck(Blockchain& chain, const string& chainPath, EventLog& events);
 static void DoReload(Blockchain& chain, const string& chainPath, EventLog& events);
 
 int main(int argc, char** argv) {
@@ -71,7 +71,8 @@ int main(int argc, char** argv) {
   Blockchain chain(chainPath);
 
   EventLog events; // log events. default: 20 entries, EchoToStdout = true
-  P2PServer p2p(chain, events, myPort);
+  P2PServer p2p(chain, events, myPort, myIp);
+  p2p.AddKnownPeer(peerIp + ":" + std::to_string(peerPort));
   p2p.Start();
 
   // Retry connecting to the seed peer until it's reachable.
@@ -133,7 +134,7 @@ static int RunPlainMenu(Blockchain& chain, P2PServer& p2p, EventLog& events,
       case 'p': DoPeers(p2p, events); break;
       case 'i': DoInfo(chain, p2p, myIp, myPort, events); break;
       case 'e': DoExport(chain, myPort, events); break;
-      case 'c': DoCheck(chain, events); break;
+      case 'c': DoCheck(chain, chainPath, events); break;
       case 'r': DoReload(chain, chainPath, events); break;
       case 'q': return 0;
       default:  events.Add("unknown command: " + input); break;
@@ -183,7 +184,6 @@ static void ExportChain(const vector<Block>& chain, uint16_t port, EventLog& eve
         << " hash:     " << b.GetHash() << endl << endl;
   }
   out.close();
-  //cout << "[export] wrote " << chain.size() << " blocks to " << filename << endl;
   events.Add("[export] wrote " + to_string(chain.size()) + " blocks to " + filename);
 }
 
@@ -193,7 +193,6 @@ static void DoView(Blockchain& chain, const string& input, EventLog& events) {
   size_t start = rest.find_first_not_of(" \t");
 
   if (start == string::npos) {
-    //PrintChain(chain.Snapshot(), false);
     auto snap = chain.Snapshot();
     events.Add("chain (" + to_string(snap.size()) + " blocks):");
 
@@ -213,7 +212,6 @@ static void DoView(Blockchain& chain, const string& input, EventLog& events) {
     bool found = false;
     for (const auto& b : snap) {
       if (b.GetIndex() == static_cast<uint32_t>(n)) {
-        //PrintChain({b}, true);
         events.Add("block #" + to_string(b.GetIndex())
             + " time " + to_string(b.GetTime())
             + " nonce " + to_string(b.GetNonce())
@@ -224,11 +222,9 @@ static void DoView(Blockchain& chain, const string& input, EventLog& events) {
         break;
       }
     }
-    //if (!found) cout << "no block #" << n << endl;
     if (!found) events.Add("no block #" + to_string(n));
   }
   catch (const std::exception&) {
-    //cout << "usage: v <block_number>" << endl;
     events.Add("usage: v <block_number>");
   }
 }
@@ -236,7 +232,6 @@ static void DoView(Blockchain& chain, const string& input, EventLog& events) {
 // [S]ync: ask all peers for their chains
 static void DoSync(P2PServer& p2p, EventLog& events) {
   p2p.BroadcastMissingBlocksRequest();
-  //cout << "[node] requested chains from all peers" << endl;
   events.Add("[node] requested chains from all peers");
 }
 
@@ -245,16 +240,13 @@ static void DoPeers(P2PServer& p2p, EventLog& events) {
   auto peers = p2p.PeerList();
 
   if (peers.empty()) {
-    //cout << "no peers connected" << endl;
     events.Add("no peers connected");
     return;
   }
 
-  //cout << "peers (" << peers.size() << "):" << endl;
   events.Add("peers (" + to_string(peers.size()) + "):");
 
   for (const auto& [fd, addr] : peers) {
-    //cout << " " << addr << " (fd " << fd << ")" << endl;
     events.Add(" " + addr + " (fd " + to_string(fd) + ")");
   }
 }
@@ -263,15 +255,11 @@ static void DoPeers(P2PServer& p2p, EventLog& events) {
 static void DoInfo(Blockchain& chain, P2PServer& p2p, const string& myIp, uint16_t myPort, EventLog& events) {
   auto snap = chain.Snapshot();
 
-  //cout << "my address: " << myIp << ":" << myPort << endl;
-  //cout << "chain length: " << snap.size() << " blocks" << endl;
   events.Add("my address: " + myIp + ":" + to_string(myPort));
   events.Add("chain length: " + to_string(snap.size()) + " blocks");
 
-  //if (!snap.empty()) { cout << "tip hash: " << snap.back().GetHash() << endl; }
   if (!snap.empty()) { events.Add("tip hash: " + snap.back().GetHash()); }
  
-  //cout << "peers: " << p2p.PeerList().size() << endl;
   events.Add("peers: " + to_string(p2p.PeerList().size()));
 }
 
@@ -281,17 +269,31 @@ static void DoExport(Blockchain& chain, uint16_t myPort, EventLog& events) {
 }
 
 // [C]heck: validate the in-memory chain
-static void DoCheck(Blockchain& chain, EventLog& events) {
-  auto snap = chain.Snapshot();
-  auto result = Blockchain::ValidateChain(chain.Snapshot());
-
-  if (result.valid) {
-    //cout << "[check] chain OK (" << chain.Snapshot().size() << " blocks)" << endl;
-    events.Add("[check] chain OK (" + to_string(snap.size()) + " blocks)");
+static void DoCheck(Blockchain& chain, const string& chainPath, EventLog& events) {
+  // check chain in memory
+  auto mem = chain.Snapshot();
+  auto memResult = Blockchain::ValidateChain(chain.Snapshot());
+  if (memResult.valid) {
+    events.Add("[check] chain in memory OK (" + to_string(mem.size()) + " blocks)");
   }
   else {
-    //cout << "[check] chain INVALID at block #" << result.failedIndex << ": " << result.reason << endl;
-    events.Add("[check] chain INVALID at block #" + to_string(result.failedIndex) + ": " + result.reason);
+    events.Add("[check] chain in memory INVALID at block #" + to_string(memResult.failedIndex) + ": " + memResult.reason);
+  }
+
+  // check chain in disk
+  try {
+    auto disk = chainstore::LoadFromFile(chainPath);
+    auto diskResult = Blockchain::ValidateChain(disk);
+    if (diskResult.valid) {
+      events.Add("[check] chain in disk OK(" + to_string(disk.size()) + " blocks)");
+    }
+    else {
+      events.Add("[check] chain in disk INVALID at block #" + to_string(diskResult.failedIndex)
+          + ": " + diskResult.reason);
+    }
+  }
+  catch (const exception& e) {
+    events.Add("[check] chain in disk unreadable: " + string(e.what()));
   }
 }
 
@@ -302,20 +304,16 @@ static void DoReload(Blockchain& chain, const string& chainPath, EventLog& event
 
     if (result.valid) {
       chain.ReplaceChain(std::move(fresh));
-      //cout << "[reload] loaded " << chain.Snapshot().size()
-      //     << " blocks from disk, validated OK" << endl;
       events.Add("[reload] loaded " + to_string(chain.Snapshot().size())
           + " blocks from disk, validated OK");
     }
     else {
-      //cout << "[reload] loaded chain INVALID at block #"
-      //     << result.failedIndex << ": " << result.reason << endl;
-      events.Add("[reload] loaded chain INVALID at block #"
-          + to_string(result.failedIndex) + ": " + result.reason);
+      events.Add("[reload] chain in disk INVALID at block #"
+          + to_string(result.failedIndex) + ": " + result.reason
+          + "; keeping chain in memory");
     }
   }
   catch (const std::exception& e) {
-    //cout << "[reload] failed: " << e.what() << endl;
     events.Add("[reload] failed: " + string(e.what()));
   }
 }

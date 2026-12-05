@@ -7,13 +7,14 @@
 #include <string>
 #include <vector>
 #include <map>  // mapping fd -> ip:port
+#include <set>
 #include "../core/Block.h"
 #include "../core/Blockchain.h"
 #include "../core/EventLog.h"
 
 class P2PServer {
   public:
-    P2PServer(Blockchain& chain, EventLog& events, uint16_t listenPort);
+    P2PServer(Blockchain& chain, EventLog& events, uint16_t listenPort, const std::string& myIp);
     ~P2PServer(); // destructor
 
     void Start();
@@ -28,14 +29,23 @@ class P2PServer {
     // snapshot of connected peers
     std::vector<std::pair<int, std::string>> PeerList();
 
+    bool AddKnownPeer(const std::string& addr);
+
   private:
     Blockchain& Chain;
     EventLog & Events;
     uint16_t ListenPort;
+    std::string MyAddress;
+
     int ListenFd;
     std::atomic<bool> Running;
+
     std::map<int, std::string> Peers;
     std::mutex PeersMutex;
+
+    std::set<std::string> KnownPeers;
+    std::mutex KnownPeersMutex;
+    std::string PeerListPayload();
 
     void ListenLoop();
     void HandleConnection(int fd);
@@ -44,6 +54,8 @@ class P2PServer {
     void AddPeer(int fd, const std::string& addr);
     void RemovePeer(int fd);
     std::string PeerName(int fd);
+    std::string KnownPeersPayload();
+    bool IsConnected(const std::string& addr);
     void ProcessFrame(int fd, const std::string& frame, std::vector<Block>& pendingBlocks);
 };
 

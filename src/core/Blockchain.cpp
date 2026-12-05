@@ -30,8 +30,7 @@ Blockchain::Blockchain(const std::string& chainFilePath) : ChainFilePath(chainFi
     Chain = chainstore::LoadFromFile(ChainFilePath);
   }
   catch (const std::exception& e) {
-    std::cerr << "fatal: cannot load chain file " << ChainFilePath
-              << "': " << e.what() << "\n";
+    std::cerr << "fatal: cannot load chain file.\n" << e.what() << "\n";
     std::exit(1);
   }
 
@@ -43,8 +42,7 @@ Blockchain::Blockchain(const std::string& chainFilePath) : ChainFilePath(chainFi
       chainstore::SaveToFile(ChainFilePath, Chain);
     }
     catch (const std::exception& e) {
-      std::cerr << "fatal: cannot save chain file " << ChainFilePath
-                << "': " << e.what() << "\n";
+      std::cerr << "fatal: cannot save chain file.\n" << e.what() << "\n";
       std::exit(1);
     }
   }

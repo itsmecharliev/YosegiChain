@@ -54,7 +54,8 @@ namespace {
 // drawing functions
 
 // draw header pane
-static void DrawHeader(int top, int left, int width, Blockchain& chain,
+static void DrawHeader(int top, int left, int width,
+                       Blockchain& chain, const string& chainPath,
                        const string& myIp, uint16_t myPort) {
   auto snap = chain.Snapshot();
 
@@ -70,18 +71,41 @@ static void DrawHeader(int top, int left, int width, Blockchain& chain,
   string tip = snap.empty() ? "(empty)" : snap.back().GetHash().substr(0, 32) + "...";
   mvprintw(top + 2, left + 1, "tip:     %s", tip.c_str());
 
-  // status
-  auto result = Blockchain::ValidateChain(snap);
-  if (result.valid) {
-    attron(COLOR_PAIR(1)); // green
-    mvprintw(top + 3, left + 1, "status:  OK");
-    attroff(COLOR_PAIR(1));
+  // in-memory chain status
+  auto memResult = Blockchain::ValidateChain(snap);
+  if (memResult.valid) {
+    attron(COLOR_PAIR(1)); // green on
+    mvprintw(top + 3, left + 1, "memory:  OK");
+    attroff(COLOR_PAIR(1));// green off
   }
   else {
-    attron(COLOR_PAIR(2)); // red
-    mvprintw(top + 3, left + 1, "status:  INVALID at block #%zu: %s",
-             result.failedIndex, result.reason.c_str());
-    attroff(COLOR_PAIR(2));
+    attron(COLOR_PAIR(2)); // red on
+    mvprintw(top + 3, left + 1, "memory:  INVALID at block #%zu: %s",
+             memResult.failedIndex, memResult.reason.c_str());
+    attroff(COLOR_PAIR(2));// red off
+  }
+
+  // on-disk chain status
+  try {
+    auto diskChain = chainstore::LoadFromFile(chainPath);
+    auto diskResult = Blockchain::ValidateChain(diskChain);
+
+    if (diskResult.valid) {
+      attron(COLOR_PAIR(1)); // green on
+      mvprintw(top + 4, left + 1, "disk:  OK (%zu blocks)", diskChain.size());
+      attroff(COLOR_PAIR(1)); // green off
+    }
+    else {
+      attron(COLOR_PAIR(2)); // red on
+      mvprintw(top + 4, left + 1, "disk:  INVALID at block #%zu: %s",
+               diskResult.failedIndex, diskResult.reason.c_str());
+      attroff(COLOR_PAIR(2));// red off
+    }
+  }
+  catch (const std::exception&) {
+      attron(COLOR_PAIR(2)); // red on
+      mvprintw(top + 4, left + 1, "disk:  (unreadable)");
+      attroff(COLOR_PAIR(2));// red off
   }
 }
 
@@ -200,7 +224,7 @@ int RunNcursesDashboard(Blockchain& chain,
       // Layout: header(5 rows), peers(4 rows), remaining split between blocks and events
 
       // general row distribution
-      int headerH = 5;
+      int headerH = 6;
       int peersH = 4;
       int menuRow = rows - 1;
 
@@ -218,7 +242,7 @@ int RunNcursesDashboard(Blockchain& chain,
 
       // header pane
       DrawPaneBorder(headerTop, 0, cols, headerH, "blockchain node");
-      DrawHeader(headerTop, 0, cols, chain, myIp, myPort);
+      DrawHeader(headerTop, 0, cols, chain, chainPath, myIp, myPort);
 
       // peers pane
       DrawPaneBorder(peersTop, 0, cols, peersH, "peers");
@@ -263,7 +287,7 @@ int RunNcursesDashboard(Blockchain& chain,
         case 'c': {
                     auto result = Blockchain::ValidateChain(chain.Snapshot());
                     if (result.valid) {
-                      events.Add("[check] chain OK (" 
+                      events.Add("[check] chain OK ("
                           + to_string(chain.Snapshot().size()) + " blocks)");
                     }
                     else {
@@ -282,8 +306,9 @@ int RunNcursesDashboard(Blockchain& chain,
                             + " blocks from disk, validated OK");
                       }
                       else {
-                        events.Add("[reload] loaded chain. INVALID at block #"
-                            + to_string(result.failedIndex) + ": " + result.reason);
+                        events.Add("[reload] chain in disk INVALID at block #"
+                            + to_string(result.failedIndex) + ": " + result.reason
+                            + "; keeping chain in memory");
                       }
                     }
                     catch (const exception& e) {
