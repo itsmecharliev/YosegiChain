@@ -1,6 +1,6 @@
 ### Frame format
 ```<type byte><payload>\n ```
--**Type Byte**: one ASCII
+- **Type Byte**: one ASCII
 - **Payload** : type-specific. may be empty
 - **Terminator**: `\n`
 
@@ -26,7 +26,6 @@
 
 
 ### Choice of using atomic
-This is to deal with race conditions. Since we are just dealing with flags,
-I will try to use atomic as much as possible for performance.
+Atomic variables are minimal and used for shared state flags, such as the server's running status.
 https://en.cppreference.com/cpp/atomic/atomic
 

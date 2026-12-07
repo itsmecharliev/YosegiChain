@@ -49,7 +49,7 @@ To use nCurses dashboard, include flag ```-nc```
   ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```\
   ```./TestChain 127.0.0.1 6002 127.0.0.1 6001```
 
-#### How to 4 nodes:
+#### How to run 4 nodes:
 (These are example IPs)\
   ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```\
   ```./TestChain 127.0.0.1 6002 127.0.0.1 6003```\
@@ -108,7 +108,7 @@ src/
 
 ## Design Choices
 #### Hardcoded Genesis block
-For demo purposes, having a fixed gensis allowed better tamper detection and fork resolution demonstrations. Bitcoin also has a hardcoded gensis block.
+For demo purposes, having a fixed genesis allowed better tamper detection and fork resolution demonstrations. Bitcoin also has a hardcoded genesis block.
 #### NDJSON for Persistence and `|`-delimited wire
 NDJSON made it easy to parse and implement atomic writes. The choice in delimitation characters was for a character that does not easily conflict with other characters I write (i.e. `:` for ports and so on).
 #### Validation before length comparison
@@ -116,32 +116,32 @@ I chose to adopt a valid chain first and foremost. There is a case where a valid
 #### Ties keeping local chain
 Upon pondering, I realized that a block takes a large amount of time to mine in production-grade blockchains. That means, we can easily keep local chain until a node presents a longer valid chain. A single additional block being mined that results in another tie is unlikely due to set difficulty in production-grade blockchains.
 #### Atomic writes
-This helps deal with crahes mid-write. The initial thought was due to my development setup. As I primarily tested with emulated VMs(developed on ARM with testing on X86_64), I wanted to make sure potential node crashes would not cause an issue.
+This helps deal with crashes mid-write. The initial thought was due to my development setup. As I primarily tested with emulated VMs(developed on ARM with testing on X86_64), I wanted to make sure potential node crashes would not cause an issue.
 #### EventLog instead of cout
 The default menu is the interactive terminal menu. To simplify the output storing, I have it pushed to an EventLog that can be accessed by both the plain menu and nCurses dashboard.
 
 ## Project Structure and Timeline
 1. **Learning** - Tutorial by Dave Nash and further research into Blockchain to understand how things work.
 2. **Basic blockchain structure** - Build blockchain structure of blocks and chains.
-3. **Small applicatoin** - Build own basic single mining node application where chain only exists during application runtime.
-3. **Two Node Network Mining** - Build p2p network where the in-memory chain can be mined by 2 nodes.
-4. **Persistence** - NDJSON, atomic writes, genesis hardcoded to start of semester
-5. **Validation / Tamper Detection** - `ValidateChain`, `BlocksEnd` protocol, malformed-frame handling
-6. **Fork Resolution** - validate-before-adopt, orphan logging, tie handling
-7. **Interactive terminal menu** - 9 actions, plain UI
-8. **Peer Gossip** - `PeerList` message, ring topology, auto-mesh
-9. **nCurses Dashboard** - nCurses UI, both modes share `EventLog`
-10. **Testing & Documentation** ***(CURRENT TASK)*** - README, Physical network switch with multiple laptop testing
+3. **Small application** - Build own basic single mining node application where chain only exists during application runtime.
+4. **Two Node Network Mining** - Build p2p network where the in-memory chain can be mined by 2 nodes.
+5. **Persistence** - NDJSON, atomic writes, genesis hardcoded to start of semester
+6. **Validation / Tamper Detection** - `ValidateChain`, `BlocksEnd` protocol, malformed-frame handling
+7. **Fork Resolution** - validate-before-adopt, orphan logging, tie handling
+8. **Interactive terminal menu** - 9 actions, plain UI
+9. **Peer Gossip** - `PeerList` message, ring topology, auto-mesh
+1. **nCurses Dashboard** - nCurses UI, both modes share `EventLog`
+11. **Testing & Documentation** - README, Physical network switch with multiple laptop testing
 
 ## Learning Project and Limitations
-This was done as a **learning project** for my Undergraduate Senior Capstone project. This is not a production blockchain software.
+This was done as a **learning project** for my Undergraduate Senior Capstone project. This is not a production-grade blockchain software.
 
 Known Limitations:
 - **Fixed difficulty** - YosegiChain has no retargeting. Bitcoin retargets every certain number of blocks.
 - **No transaction pool, wallets, or signatures** - YosegiChain carries strings, not transactions.
 - **No peer authentication** - Any TCP peer can connect within the accessible network and send frames. There are no restrictions as this was purely made for demonstration.
 
-The goal is to demonstrate the *mechanics* (PoW, validation, force choice, gossip, persistence) in readable, from-scratch C++. This is not meant to be production-grade.
+The goal is to demonstrate the *mechanics* (PoW, validation, fork choice, gossip, persistence) in readable, from-scratch C++. This is not meant to be production-grade.
 
 ## License
 MIT
@@ -149,5 +149,5 @@ MIT
 ## Acknowledgements
 - The initial creation of this code started off as a tutorial by Dave Nash
 in his [BUILD A BLOCKCHAIN WITH C++](https://davenash.com/2017/10/build-a-blockchain-with-c/) tutorial.
-- [SHA256-256 implementation:](https://www.zedwood.com/article/cpp-sha256-function) Imported from zedwood.
+- [SHA-256 implementation:](https://www.zedwood.com/article/cpp-sha256-function) Imported from zedwood.
 - Bitcoin's genesis block design as inspiration for hardcoded genesis

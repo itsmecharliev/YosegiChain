@@ -16,8 +16,6 @@ void Block::MineBlock(uint32_t difficulty) {
     Nonce++;
     Hash = CalculateHash();
   } while (Hash.substr(0, difficulty) != str);
-
-  cout << "Block mined: " << Hash << endl;
 }
 
 string Block::CalculateHash() const {

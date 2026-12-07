@@ -21,7 +21,7 @@
  * 'B' - a block payload -> One frame per block, sent in response to GetBlocks.
  * 'N' - a block payload -> Announces appended block and append block if valid.
  * 'E' - an empty payload -> Terminate a block stream
- * 'P' - comma-seperated ip:port addresses
+ * 'P' - comma-separated ip:port addresses
  */
 enum class MessageType : uint8_t {
   GetBlocks = 'G',

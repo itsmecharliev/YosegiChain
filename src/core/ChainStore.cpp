@@ -162,14 +162,11 @@ namespace chainstore {
       return oss.str();
     } // end of BlockToJsonLine
 
-  } // end of anonynouse helper namespace
+  } // end of anonymous helper namespace
 
   std::vector<Block> LoadFromFile(const std::string& path) {
     std::ifstream in(path);
     if (!in) {
-      // LEAVING EMPTY FOR NOW
-      // Test harness ndjson first, then come back and test bad files
-
       return {};
     }
 

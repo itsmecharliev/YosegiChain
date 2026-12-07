@@ -65,7 +65,6 @@ int main(int argc, char** argv) {
     cerr << "error: " << e.what() << "\n";
     return 1;
   }
-  (void)myIp;
 
   std::string chainPath = "chain_" + std::to_string(myPort) + ".ndjson";
   Blockchain chain(chainPath);
@@ -272,7 +271,7 @@ static void DoExport(Blockchain& chain, uint16_t myPort, EventLog& events) {
 static void DoCheck(Blockchain& chain, const string& chainPath, EventLog& events) {
   // check chain in memory
   auto mem = chain.Snapshot();
-  auto memResult = Blockchain::ValidateChain(chain.Snapshot());
+  auto memResult = Blockchain::ValidateChain(mem);
   if (memResult.valid) {
     events.Add("[check] chain in memory OK (" + to_string(mem.size()) + " blocks)");
   }

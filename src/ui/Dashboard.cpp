@@ -168,7 +168,7 @@ static void DrawEvents(int top, int left, int width, int height, EventLog& event
     return;
   }
 
-  // oldest first
+  // newest first
   int maxRows = height - 2;
   int shown = 0;
   int logSize = static_cast<int>(log.size());
@@ -221,7 +221,7 @@ int RunNcursesDashboard(Blockchain& chain,
       getmaxyx(stdscr, rows, cols);
       erase();
 
-      // Layout: header(5 rows), peers(4 rows), remaining split between blocks and events
+      // Layout: header(6 rows), peers(4 rows), remaining split between blocks and events
 
       // general row distribution
       int headerH = 6;

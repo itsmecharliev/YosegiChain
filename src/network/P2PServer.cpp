@@ -59,7 +59,6 @@ void P2PServer::ListenLoop() {
   // create TCP Socket
   ListenFd = socket(AF_INET, SOCK_STREAM, 0);
   if (ListenFd < 0) {
-    //cerr << "p2p socket failed: " << strerror(errno) << endl;
     Events.Add("p2p socket failed: " + string(strerror(errno)));
 
     return;
@@ -77,8 +76,6 @@ void P2PServer::ListenLoop() {
 
   // bind
   if (::bind(ListenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-    //cerr << "p2p port bind fail "
-    //  << ListenPort << ": " << strerror(errno) << endl;
     Events.Add("p2p port bind fail " + to_string(ListenPort) +
         ": " + string(strerror(errno)));
 
@@ -89,7 +86,6 @@ void P2PServer::ListenLoop() {
 
   // listen
   if (listen(ListenFd, 8) < 0) { // set at 8 for my demo. for real world, set to SOMAXCONN
-    //cerr << "p2p listen failed: " << strerror(errno) << endl;
     Events.Add("p2p listen failed: " + string(strerror(errno)));
 
     close(ListenFd);
@@ -98,7 +94,6 @@ void P2PServer::ListenLoop() {
   }
 
   // display address and port information
-  //cout << "p2p listening on 0.0.0.0: " << ListenPort << endl;
   Events.Add("p2p listening on 0.0.0.0: " + to_string(ListenPort));
 
   // accept loop
@@ -117,7 +112,6 @@ void P2PServer::ListenLoop() {
 
     // register connection
     AddPeer(fd, inet_ntoa(peerAddr.sin_addr));
-    //cout << "p2p inbound peer from: " << inet_ntoa(peerAddr.sin_addr) << endl;
     Events.Add("p2p inbound peer from: " + string(inet_ntoa(peerAddr.sin_addr)));
 
     // send GetBlocks. bidirectional sync
@@ -252,7 +246,6 @@ void P2PServer::HandleConnection(int fd) {
   string name = PeerName(fd);
   RemovePeer(fd);
   close(fd);
-  //cout << "p2p peer disconnected (" << name << ")" << endl;
   Events.Add("p2p peer disconnected (" + name + ")");
 }
 
@@ -345,7 +338,6 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
         { ++forkPoint; }
         // peer longer
         for (size_t i = forkPoint; i < local.size(); ++i) {
-          //cout << "p2p orphaning local block #" << local[i].GetIndex() << endl;
           Events.Add("p2p orphaning local block #" + to_string(local[i].GetIndex()));
         }
         if (Chain.ReplaceChain(std::move(peerChain))) {
@@ -370,7 +362,7 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
           // skip self, already known, or already connected
           if (addr == MyAddress)   { continue; }
 
-          // send advertised address
+          // send peer's advertised address
           if (first) {
             {
               std::lock_guard<std::mutex> lock(FdToRealAddressMutex);
@@ -380,7 +372,6 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
             first = false;
             continue;
           }
-          first = false;
 
           // gossip target. skip if already connected, else record and dial in background
           if (IsConnected(addr))   { continue; }

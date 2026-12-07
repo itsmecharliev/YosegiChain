@@ -18,7 +18,7 @@ namespace {
   }
 }
 
-// cache genesis so chain validation does not have to recalcuate
+// cache genesis so chain validation does not have to recalculate
 const Block& trueGenesis() {
   static const Block g = MakeGenesis();
   return g;
