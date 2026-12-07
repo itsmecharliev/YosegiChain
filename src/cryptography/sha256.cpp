@@ -1,5 +1,6 @@
 #include <cstring>
 #include <fstream>
+#include <cstdio>
 #include "sha256.h"
  
 const unsigned int SHA256::sha256_k[64] = //UL = uint32
@@ -126,7 +127,7 @@ std::string sha256(std::string input)
  
     char buf[2*SHA256::DIGEST_SIZE+1];
     buf[2*SHA256::DIGEST_SIZE] = 0;
-    for (int i = 0; i < SHA256::DIGEST_SIZE; i++)
-        sprintf(buf+i*2, "%02x", digest[i]);
+    for (unsigned int i = 0; i < SHA256::DIGEST_SIZE; i++)
+        snprintf(buf+i*2, 3, "%02x", static_cast<unsigned int>(digest[i]));
     return std::string(buf);
 }
