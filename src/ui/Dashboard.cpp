@@ -221,11 +221,12 @@ int RunNcursesDashboard(Blockchain& chain,
       getmaxyx(stdscr, rows, cols);
       erase();
 
-      // Layout: header(6 rows), peers(4 rows), remaining split between blocks and events
+      // Layout: header(6 rows), peers(dynamic rows), remaining split between blocks and events
+      int peerCount = static_cast<int>(p2p.PeerList().size());
 
       // general row distribution
       int headerH = 6;
-      int peersH = 4;
+      int peersH = min(max(3, peerCount + 2), 8);
       int menuRow = rows - 1;
 
       // blocks and events row distribution

@@ -408,12 +408,25 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
 
 // snapshot of connected peers
 std::vector<std::pair<int, std::string>> P2PServer::PeerList() {
-  lock_guard<mutex> lock(PeersMutex);
+  // snapshot fds under the lock then resolve name outside
+  std::vector<int> fds;
+
+  {
+    lock_guard<mutex> lock(PeersMutex);
+    fds.reserve(Peers.size());
+
+    for (const auto& [fd, addr] : Peers) {
+      fds.push_back(fd);
+    }
+  }
+
   std::vector<std::pair<int, std::string>> out;
-  out.reserve(Peers.size());
+  std::set<std::string> seen;
  
-  for (const auto& [fd, addr] : Peers) {
-    out.push_back({fd, addr});
+  for (int fd : fds) {
+    std::string name = PeerName(fd);
+
+    if (seen.insert(name).second) { out.push_back({fd, name}); }
   }
 
   return out;
