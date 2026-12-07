@@ -71,9 +71,12 @@ bool Blockchain::TryAddExternalBlock(const Block& block) {
     if (block.GetIndex() != Chain.back().GetIndex() + 1) return false;
     if (block.prevHash != Chain.back().GetHash()) return false;
 
-    // Recompute the hash and check it matches what the peer sent —
+    // Recompute the hash and check it matches what the peer sent
     // otherwise a peer could claim any hash it wanted.
     if (block.CalculateHash() != block.GetHash()) return false;
+
+    // difficulty mismatch
+    if (block.GetHash().substr(0, DIFFICULTY) != std::string(DIFFICULTY, '0')) return false;
 
     Chain.push_back(block);
     PersistLocked();
