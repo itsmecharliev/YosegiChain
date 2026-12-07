@@ -265,9 +265,6 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
         if (Chain.TryAddExternalBlock(block)) {
           auto snapshot = Chain.Snapshot();
 
-          // silence duplicate rejection noise
-          if (block.GetIndex() <= snapshot.back().GetIndex()) break;
-
           Events.Add("p2p accepted block " + to_string(block.GetIndex())
               + " (chain now: " + to_string(snapshot.size()) + " blocks, tip "
               + snapshot.back().GetHash().substr(0, 16) + "...)");
