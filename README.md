@@ -9,7 +9,7 @@ The name is based on yosegi-zaiku, a Japanese mosaic woodwork technique develope
 
 ## Features
 - **Proof-of-Work Mining** - SHA-256, fixed difficulty (3 leading zeros)
-- **Persistent Storage** - NDJSON, atomic writes, crash-safe
+- **Persistent Storage** - NDJSON, atomic file replacement
 - **P2P Networking** - TCP, custom frame protocol, bidirectional sync
 - **Fork Resolution** - longest-valid-chain, validate-before-adopt, orphan logging
 - **Tamper Detection** - full chain validation, per-block failure reporting
@@ -20,7 +20,7 @@ The name is based on yosegi-zaiku, a Japanese mosaic woodwork technique develope
 This program is currently primarily supporting Linux only. macOS may work(I developed on macOS but tested on Linux and developed for Linux) but not fully supported.
 
 #### Requirements:
-C++17 Compiler, POSIX (macOS/Linux), ncurses (`-nc`)
+C++17 Compiler, POSIX (macOS/Linux), ncurses development library
 
 #### Dependencies recommended:
 g++, make, libncurses-dev
@@ -56,7 +56,7 @@ To use nCurses dashboard, include flag ```-nc```
   ```./TestChain 127.0.0.1 6003 127.0.0.1 6004```\
   ```./TestChain 127.0.0.1 6004 127.0.0.1 6001```
 
-Each node starts with one seed peer. The gossip will connect the nodes together. To see the peers in the plain menu, use `p`. For the nCurses dashboard, it currently only shows the seed peer connection.
+Each node starts with one seed peer. Peer gossip allows nodes to discover and connect to additional nodes. To see the peers in the plain menu, use `p`. The nCurses dashboard displays connects peers in the peers pane.
 
 #### Plain menu (default)
 | Key | Action |
@@ -116,7 +116,7 @@ I chose to adopt a valid chain first and foremost. There is a case where a valid
 #### Ties keeping local chain
 Upon pondering, I realized that a block takes a large amount of time to mine in production-grade blockchains. That means, we can easily keep local chain until a node presents a longer valid chain. A single additional block being mined that results in another tie is unlikely due to set difficulty in production-grade blockchains.
 #### Atomic writes
-This helps deal with crashes mid-write. The initial thought was due to my development setup. As I primarily tested with emulated VMs(developed on ARM with testing on X86_64), I wanted to make sure potential node crashes would not cause an issue.
+This helps deal with the risk of crashes mid-write. The initial thought was due to my development setup. As I primarily tested with emulated VMs(developed on ARM with testing on X86_64), I wanted to improve the reliability of persistant storage.
 #### EventLog instead of cout
 The default menu is the interactive terminal menu. To simplify the output storing, I have it pushed to an EventLog that can be accessed by both the plain menu and nCurses dashboard.
 
@@ -130,7 +130,7 @@ The default menu is the interactive terminal menu. To simplify the output storin
 7. **Fork Resolution** - validate-before-adopt, orphan logging, tie handling
 8. **Interactive terminal menu** - 9 actions, plain UI
 9. **Peer Gossip** - `PeerList` message, ring topology, auto-mesh
-1. **nCurses Dashboard** - nCurses UI, both modes share `EventLog`
+10. **nCurses Dashboard** - nCurses UI, both modes share `EventLog`
 11. **Testing & Documentation** - README, Physical network switch with multiple laptop testing
 
 ## Learning Project and Limitations
