@@ -17,13 +17,13 @@ The name is based on yosegi-zaiku, a Japanese mosaic woodwork technique develope
 - **Optional nCurses Dashboard** - live panes for chain, peers, events
 
 ## Quick Start
-This program is currently primarily supporting Linux only. macOS may work but not fully supported.
+This program is currently primarily supporting Linux only. macOS may work(I developed on macOS but tested on Linux and developed for Linux) but not fully supported.
 
 #### Requirements:
-C++17 Compiler, POSIC (macOS/Linux), ncurses (`-nc`)
+C++17 Compiler, POSIX (macOS/Linux), ncurses (`-nc`)
 
 #### Dependencies recommended:
-g++, make
+g++, make, libncurses-dev
 
 #### To make:
 Make sure your current directory is inside the 'src/' folder.
@@ -42,7 +42,7 @@ g++ -std=c++17 -pthread -lncurses -O2 -Wall -Wextra main.cpp core/*.cpp cryptogr
 ```<your_ip> <your_port> <peer_ip> <peer_port>```
 
 #### nCurses
-To us ncurses dashboard, include flag ```-nc```
+To use nCurses dashboard, include flag ```-nc```
 
 #### How to run 2 nodes:
 (These are example IPs)\
@@ -57,6 +57,26 @@ To us ncurses dashboard, include flag ```-nc```
   ```./TestChain 127.0.0.1 6004 127.0.0.1 6001```
 
 Each node starts with one seed peer. The gossip will connect the nodes together. To see the peers in the plain menu, use `p`. For the nCurses dashboard, it currently only shows the seed peer connection.
+
+#### Plain menu (default)
+| Key | Action |
+|-----|--------|
+| `[M]ine`   | Mine one block, broadcast to peers |
+| `[V]iew`   | Compact chain listing; `v <n>` for block n details |
+| `[S]ync`   | Request full chains from all peers |
+| `[P]eers`  | List connected peers (fd, address) |
+| `[I]nfo`   | Node address, chain length, tip hash, peer count |
+| `[E]xport` | Write human-readable dump to `export_<port>_<ts>.txt` |
+| `[C]heck`  | Validate in-memory chain + on-disk chain |
+| `[R]eload` | Re-read from disk; replace memory if valid |
+| `[Q]uit`   | Stop P2P, exit |
+
+#### nCurses dashboard
+- Live header: address, chain length, tip, memory/disk status
+- Peers pane with color-coded addresses
+- Recent-blocks pane
+- Events pane
+- 2fps refresh (500ms `getch` timeout)
 
 ## File layout
 ```bash
