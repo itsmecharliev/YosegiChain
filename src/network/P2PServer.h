@@ -8,6 +8,7 @@
 #include <vector>
 #include <map>  // mapping fd -> ip:port
 #include <set>
+#include <thread>
 #include "../core/Block.h"
 #include "../core/Blockchain.h"
 #include "../core/EventLog.h"
@@ -39,6 +40,7 @@ class P2PServer {
 
     int ListenFd;
     std::atomic<bool> Running;
+    std::thread ListenerThread;
 
     std::map<int, std::string> Peers;
     std::mutex PeersMutex;

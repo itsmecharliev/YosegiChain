@@ -33,51 +33,28 @@ P2PServer::~P2PServer() {
 void P2PServer::Start() {
   if (Running.load()) return; // If already running, do nothing
 
-  Running.store(true);  // Set runnning flag
-  thread([this] { ListenLoop(); }).detach();  // run accept loop in background
-}
-
-void P2PServer::Stop() {
-  // If server is running, update flag to false and exit function
-  if (!Running.exchange(false)) return;
-
-  // active listening socket is >= 0
-  if (ListenFd >= 0) {
-    shutdown(ListenFd, SHUT_RDWR);  // close I/O
-    close(ListenFd);  // return resources
-    ListenFd = -1;  // reset "flag"
-  }
-
-  // shutdown peer connections
-  lock_guard<mutex> lock(PeersMutex);
-  for (const auto& [fd, addr] : Peers) {
-    shutdown(fd, SHUT_RDWR);
-  }
-}
-
-void P2PServer::ListenLoop() {
-  // create TCP Socket
+  // Create TCP socket
   ListenFd = socket(AF_INET, SOCK_STREAM, 0);
-  if (ListenFd < 0) {
+  if (ListenFd < 0) { 
     Events.Add("p2p socket failed: " + string(strerror(errno)));
-
     return;
   }
 
-  // enable address reuse
+  // enable address reusability
   int opt = 1;
   setsockopt(ListenFd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
   // fill in address
-  sockaddr_in addr{}; // initialize struct
-  addr.sin_family = AF_INET;  // set as IPV4
-  addr.sin_addr.s_addr = INADDR_ANY;  // bind to all interfaces
-  addr.sin_port = htons(ListenPort);  // byte ordering
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = INADDR_ANY;
+  addr.sin_port = htons(ListenPort);
 
   // bind
   if (::bind(ListenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-    Events.Add("p2p port bind fail " + to_string(ListenPort) +
-        ": " + string(strerror(errno)));
+    Events.Add("p2p port bind fail "
+        + to_string(ListenPort)
+        + ": " + string(strerror(errno)));
 
     close(ListenFd);
     ListenFd = -1;
@@ -85,7 +62,7 @@ void P2PServer::ListenLoop() {
   }
 
   // listen
-  if (listen(ListenFd, 8) < 0) { // set at 8 for my demo. for real world, set to SOMAXCONN
+  if (listen(ListenFd, 8) < 0) {
     Events.Add("p2p listen failed: " + string(strerror(errno)));
 
     close(ListenFd);
@@ -93,6 +70,58 @@ void P2PServer::ListenLoop() {
     return;
   }
 
+  // start listener thread
+  Running.store(true);
+
+  try {
+    ListenerThread = thread([this] { ListenLoop(); });
+  }
+  catch (...) {
+    Running.store(false);
+    close(ListenFd);
+    ListenFd = -1;
+    throw;
+  }
+}
+
+void P2PServer::Stop() {
+  // If server is running, update flag to false and exit function
+  if (!Running.exchange(false)) return;
+
+  // unblock the listener's accept
+  if (ListenFd >= 0) {
+    shutdown(ListenFd, SHUT_RDWR);  // close I/O
+  }
+
+  // unblock existing peer socket operations
+  {
+    lock_guard<mutex> lock(PeersMutex);
+
+    for (const auto& [fd, addr] : Peers) {
+      shutdown(fd, SHUT_RDWR);
+    }
+  }
+
+  // wait for listener thread to finish
+  if (ListenerThread.joinable()) { ListenerThread.join(); }
+
+  // release listening socket
+  if (ListenFd >= 0) {
+    close(ListenFd);  // return resources
+    ListenFd = -1;    // reset "flag"
+  }
+
+  // shut down any connections registered while listener exiting
+  {
+    lock_guard<mutex> lock(PeersMutex);
+
+    for (const auto& [fd, addr] : Peers) {
+      shutdown(fd, SHUT_RDWR);
+    }
+  }
+}
+
+void P2PServer::ListenLoop() {
   // display address and port information
   Events.Add("p2p listening on 0.0.0.0: " + to_string(ListenPort));
 
@@ -108,6 +137,12 @@ void P2PServer::ListenLoop() {
     if (fd < 0) {
       if (!Running.load()) break;
       continue;
+    }
+
+    // reject connections during shutdown
+    if (!Running.load()) {
+      close(fd);
+      break;
     }
 
     // register connection
