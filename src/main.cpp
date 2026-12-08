@@ -14,6 +14,7 @@
 #include <cctype>
 #include <fstream>
 #include <vector>
+#include <atomic>
 
 using namespace std;
 
@@ -76,14 +77,15 @@ int main(int argc, char** argv) {
 
   // Retry connecting to the seed peer until it's reachable.
   // On startup, one laptop may bind its listener before the other,
-  thread dialer([&p2p, peerIp, peerPort] {
-    bool connected = false;
-    while (!connected) {
-      connected = p2p.DialPeer(peerIp, peerPort);
-      if (!connected) this_thread::sleep_for(chrono::seconds(2));
+  std::atomic<bool> stopDialer{false};
+  thread dialer([&p2p, &stopDialer, peerIp, peerPort] {
+    while (!stopDialer.load()) {
+      bool connected = p2p.DialPeer(peerIp, peerPort);
+      if (!connected) { break; }
+
+      this_thread::sleep_for(chrono::seconds(2));
     }
   });
-  dialer.detach();
 
   int rc;
 
@@ -93,6 +95,9 @@ int main(int argc, char** argv) {
   else {
     rc = RunPlainMenu(chain, p2p, events, myIp, myPort, chainPath);
   }
+
+  stopDialer.store(true);
+  if (dialer.joinable()) { dialer.join(); }
 
   p2p.Stop();
   return rc;
