@@ -11,6 +11,8 @@
 #include <thread>
 #include <unistd.h>
 #include <algorithm>
+#include <poll.h>
+#include <fcntl.h>
 
 using namespace std;
 
@@ -35,7 +37,7 @@ void P2PServer::Start() {
 
   // Create TCP socket
   ListenFd = socket(AF_INET, SOCK_STREAM, 0);
-  if (ListenFd < 0) { 
+  if (ListenFd < 0) {
     Events.Add("p2p socket failed: " + string(strerror(errno)));
     return;
   }
@@ -64,6 +66,17 @@ void P2PServer::Start() {
   // listen
   if (listen(ListenFd, 8) < 0) {
     Events.Add("p2p listen failed: " + string(strerror(errno)));
+
+    close(ListenFd);
+    ListenFd = -1;
+    return;
+  }
+
+  // make listening socket non-blocking
+  int flags = fcntl(ListenFd, F_GETFL, 0);
+
+  if (flags < 0 || fcntl(ListenFd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    Events.Add("p2p failed to configure listening socket: " + string(strerror(errno)));
 
     close(ListenFd);
     ListenFd = -1;
@@ -143,8 +156,36 @@ void P2PServer::ListenLoop() {
   // display address and port information
   Events.Add("p2p listening on 0.0.0.0: " + to_string(ListenPort));
 
+  // monitor listening socket
+  pollfd pfd{};
+  pfd.fd = ListenFd;
+  pfd.events = POLLIN;
+
   // accept loop
   while (Running.load()) {
+    // wait up to 500 ms for a connection
+    int ready = poll(&pfd, 1, 500);
+
+    // check for shutdown after waiting
+    if (!Running.load()) break;
+
+    // timeout: return to loop condition
+    if (ready == 0) continue;
+
+    // handle poll errors
+    if (ready < 0) {
+      if (errno == EINTR) continue;
+
+      Events.Add("p2p poll failed: " + string(strerror(errno)));
+      break;
+    }
+
+    // handle socket errors
+    if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) { break; }
+    // no incoming connection
+
+    if (!(pfd.revents & POLLIN)) continue;
+
     sockaddr_in peerAddr{}; // client address output
     socklen_t len = sizeof(peerAddr); // buffer size
 
@@ -154,6 +195,13 @@ void P2PServer::ListenLoop() {
     // if accept fails: exit if shutting down, otherwise retry
     if (fd < 0) {
       if (!Running.load()) break;
+
+      if (errno == EAGAIN ||
+          errno == EWOULDBLOCK ||
+          errno == EINTR) { continue; }
+
+      Events.Add("p2p accept failed: " + string(strerror(errno)));
+
       continue;
     }
 
@@ -161,6 +209,14 @@ void P2PServer::ListenLoop() {
     if (!Running.load()) {
       close(fd);
       break;
+    }
+
+    // ensure accepted socket uses blocking I/O
+    int flags = fcntl(fd, F_GETFL, 0);
+
+    if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+      close(fd);
+      continue;
     }
 
     // register connection

@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
   thread dialer([&p2p, &stopDialer, peerIp, peerPort] {
     while (!stopDialer.load()) {
       bool connected = p2p.DialPeer(peerIp, peerPort);
-      if (!connected) { break; }
+      if (connected) { break; }
 
       this_thread::sleep_for(chrono::seconds(2));
     }
