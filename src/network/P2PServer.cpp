@@ -98,17 +98,15 @@ void P2PServer::Start() {
 }
 
 void P2PServer::Stop() {
-  // prevent new connection handler registration
+  // prevent new worker and discovery thread registration
   {
-    lock_guard<mutex> lock(WorkerThreadsMutex);
+    scoped_lock lock(WorkerThreadsMutex, DiscoveryThreadsMutex);
 
     if (!Running.exchange(false)) return;
   }
 
   // unblock the listener's accept
-  if (ListenFd >= 0) {
-    shutdown(ListenFd, SHUT_RDWR);  // close I/O
-  }
+  if (ListenFd >= 0) { shutdown(ListenFd, SHUT_RDWR); }
 
   // unblock existing peer socket operations
   {
@@ -128,6 +126,18 @@ void P2PServer::Stop() {
     ListenFd = -1;    // reset "flag"
   }
 
+  // transfer ownership of discovery threads
+  vector<thread> discovery;
+  {
+    lock_guard<mutex> lock(DiscoveryThreadsMutex);
+    discovery.swap(DiscoveryThreads);
+  }
+
+  // wait for discovery threads to finish
+  for (auto& dialer : discovery) {
+    if (dialer.joinable()) { dialer.join(); }
+  }
+
   // shut down remaining peer connections
   {
     lock_guard<mutex> lock(PeersMutex);
@@ -139,10 +149,8 @@ void P2PServer::Stop() {
 
   // transfer ownership of worker threads
   vector<thread> workers;
-
   {
     lock_guard<mutex> lock(WorkerThreadsMutex);
-
     workers.swap(WorkerThreads);
   }
 
@@ -358,6 +366,18 @@ bool P2PServer::StartConnectionHandler(int fd) {
   return true;
 }
 
+// create and register a peer discovery thread
+bool P2PServer::StartDiscoveryDial(const string& ip, uint16_t port) {
+  lock_guard<mutex> lock(DiscoveryThreadsMutex);
+
+  // do not create discovery threads during shutdown
+  if (!Running.load()) { return false; }
+
+  DiscoveryThreads.emplace_back([this, ip, port] { DialPeer(ip, port); });
+
+  return true;
+}
+
 void P2PServer::HandleConnection(int fd) {
   string buffer;
   char chunk[4096];
@@ -520,10 +540,10 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
             std::string ip = addr.substr(0, colon);
             uint16_t port = static_cast<uint16_t>(std::stoul(addr.substr(colon + 1)));
 
-            Events.Add("p2p discovered peer " + addr + "; dialing");
-
-            // dial in background thread so ProcessFrame doesn't block
-            thread([this, ip, port] { DialPeer(ip, port); }).detach();
+            // dial discovered peer using managed thread
+            if (StartDiscoveryDial(ip, port)) {
+              Events.Add("p2p discovered peer " + addr + "; dialing");
+            }
           }
           catch (const std::exception&) {
             // skip

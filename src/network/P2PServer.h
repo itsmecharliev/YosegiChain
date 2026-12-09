@@ -46,6 +46,10 @@ class P2PServer {
     std::vector<std::thread> WorkerThreads;
     std::mutex WorkerThreadsMutex;
 
+    // peer discovery thread management
+    std::vector<std::thread> DiscoveryThreads;
+    std::mutex DiscoveryThreadsMutex;
+
     std::map<int, std::string> Peers;
     std::mutex PeersMutex;
 
@@ -61,6 +65,7 @@ class P2PServer {
     void ListenLoop();
     void HandleConnection(int fd);
     bool StartConnectionHandler(int fd);
+    bool StartDiscoveryDial(const std::string& ip, uint16_t port);
     void SendFrame(int fd, const std::string& frame);
     void BroadcastFrame(const std::string& frame);
     void AddPeer(int fd, const std::string& addr);
