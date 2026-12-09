@@ -85,8 +85,12 @@ void P2PServer::Start() {
 }
 
 void P2PServer::Stop() {
-  // If server is running, update flag to false and exit function
-  if (!Running.exchange(false)) return;
+  // prevent new connection handler registration
+  {
+    lock_guard<mutex> lock(WorkerThreadsMutex);
+
+    if (!Running.exchange(false)) return;
+  }
 
   // unblock the listener's accept
   if (ListenFd >= 0) {
@@ -111,13 +115,27 @@ void P2PServer::Stop() {
     ListenFd = -1;    // reset "flag"
   }
 
-  // shut down any connections registered while listener exiting
+  // shut down remaining peer connections
   {
     lock_guard<mutex> lock(PeersMutex);
 
     for (const auto& [fd, addr] : Peers) {
       shutdown(fd, SHUT_RDWR);
     }
+  }
+
+  // transfer ownership of worker threads
+  vector<thread> workers;
+
+  {
+    lock_guard<mutex> lock(WorkerThreadsMutex);
+
+    workers.swap(WorkerThreads);
+  }
+
+  // wait for all connection handers to finish
+  for (auto& worker : workers) {
+    if (worker.joinable()) { worker.join(); }
   }
 }
 
@@ -155,12 +173,19 @@ void P2PServer::ListenLoop() {
     // send PeerList
     SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()));
 
-    // hand off detached worker
-    thread([this, fd] { HandleConnection(fd); }).detach();
+    // hand off managed connection handler
+    if (!StartConnectionHandler(fd)) {
+      RemovePeer(fd);
+      close(fd);
+      break;
+    }
   }
 }
 
 bool P2PServer::DialPeer(const string& ip, uint16_t port) {
+  // check for running
+  if (!Running.load()) { return false; }
+
   // create TCP socket
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0) return false;
@@ -182,6 +207,12 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
     return false;
   }
 
+  // verify server is still connected
+  if (!Running.load()) {
+    close(fd);
+    return false;
+  }
+
   // register connection
   AddPeer(fd, ip + ":" + to_string(port));
   AddKnownPeer(ip + ":" + to_string(port));
@@ -193,8 +224,13 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   // send PeerList
   SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()));
 
-  // hand off detached worker
-  thread([this, fd] { HandleConnection(fd); }).detach();
+  // hand off managed connection handler
+  if (!StartConnectionHandler(fd)) {
+    RemovePeer(fd);
+    close(fd);
+    return false;
+  }
+
   return true;
 }
 
@@ -252,6 +288,18 @@ string P2PServer::PeerName(int fd) {
   auto it = Peers.find(fd);
   if (it == Peers.end()) return "fd " + to_string(fd);
   return it->second;
+}
+
+// create and register a connection handler thread
+bool P2PServer::StartConnectionHandler(int fd) {
+  lock_guard<mutex> lock(WorkerThreadsMutex);
+
+  // do not create new workers during shutdown
+  if (!Running.load()) { return false; }
+
+  WorkerThreads.emplace_back([this, fd] { HandleConnection(fd); });
+
+  return true;
 }
 
 void P2PServer::HandleConnection(int fd) {

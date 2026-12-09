@@ -42,6 +42,10 @@ class P2PServer {
     std::atomic<bool> Running;
     std::thread ListenerThread;
 
+    // connection handler thread management
+    std::vector<std::thread> WorkerThreads;
+    std::mutex WorkerThreadsMutex;
+
     std::map<int, std::string> Peers;
     std::mutex PeersMutex;
 
@@ -56,6 +60,7 @@ class P2PServer {
 
     void ListenLoop();
     void HandleConnection(int fd);
+    bool StartConnectionHandler(int fd);
     void SendFrame(int fd, const std::string& frame);
     void BroadcastFrame(const std::string& frame);
     void AddPeer(int fd, const std::string& addr);
