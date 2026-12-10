@@ -143,6 +143,10 @@ Known Limitations:
 
 The goal is to demonstrate the *mechanics* (PoW, validation, fork choice, gossip, persistence) in readable, from-scratch C++. This is not meant to be production-grade.
 
+## Potential Future Work
+1. Atomic blockchain adoption - prevent race conditions during concurrent chain validation and adoption to maintain blockchain consistency
+2. Protocol resource limits - restrict network message sizes and resource consumption to protect nodes against malicious peer activity
+
 ## License
 MIT
 
