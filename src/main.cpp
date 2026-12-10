@@ -17,6 +17,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
+#include <csignal>
 
 using namespace std;
 
@@ -34,6 +35,9 @@ static void DoCheck(Blockchain& chain, const string& chainPath, EventLog& events
 static void DoReload(Blockchain& chain, const string& chainPath, EventLog& events);
 
 int main(int argc, char** argv) {
+  // prevent broken socket writes from terminating node
+  signal(SIGPIPE, SIG_IGN);
+
   // look for ncurses flag
   bool useNcurses = false;
   vector<string> args;
@@ -69,16 +73,16 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  std::string chainPath = "chain_" + std::to_string(myPort) + ".ndjson";
+  string chainPath = "chain_" + to_string(myPort) + ".ndjson";
   Blockchain chain(chainPath);
 
   EventLog events; // log events. default: 20 entries, EchoToStdout = true
   P2PServer p2p(chain, events, myPort, myIp);
-  p2p.AddKnownPeer(peerIp + ":" + std::to_string(peerPort));
+  p2p.AddKnownPeer(peerIp + ":" + to_string(peerPort));
   p2p.Start();
 
   // startup dialer cancellation
-  std::atomic<bool> stopDialer{false};
+  atomic<bool> stopDialer{false};
   mutex dialerMutex;
   condition_variable dialerCv;
 
@@ -243,7 +247,7 @@ static void DoView(Blockchain& chain, const string& input, EventLog& events) {
     }
     if (!found) events.Add("no block #" + to_string(n));
   }
-  catch (const std::exception&) {
+  catch (const exception&) {
     events.Add("usage: v <block_number>");
   }
 }
