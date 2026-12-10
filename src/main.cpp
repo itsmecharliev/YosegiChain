@@ -15,6 +15,8 @@
 #include <fstream>
 #include <vector>
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 
 using namespace std;
 
@@ -75,15 +77,19 @@ int main(int argc, char** argv) {
   p2p.AddKnownPeer(peerIp + ":" + std::to_string(peerPort));
   p2p.Start();
 
-  // Retry connecting to the seed peer until it's reachable.
-  // On startup, one laptop may bind its listener before the other,
+  // startup dialer cancellation
   std::atomic<bool> stopDialer{false};
-  thread dialer([&p2p, &stopDialer, peerIp, peerPort] {
+  mutex dialerMutex;
+  condition_variable dialerCv;
+
+  thread dialer([&p2p, &stopDialer, &dialerMutex, &dialerCv, peerIp, peerPort] {
     while (!stopDialer.load()) {
       bool connected = p2p.DialPeer(peerIp, peerPort);
       if (connected) { break; }
 
-      this_thread::sleep_for(chrono::seconds(2));
+      // wait before retrying, unless shutdown is requested
+      unique_lock<mutex> lock(dialerMutex);
+      dialerCv.wait_for(lock, chrono::seconds(2), [&] {return stopDialer.load(); });
     }
   });
 
@@ -96,7 +102,16 @@ int main(int argc, char** argv) {
     rc = RunPlainMenu(chain, p2p, events, myIp, myPort, chainPath);
   }
 
-  stopDialer.store(true);
+  // request startup dialer termination
+  {
+    lock_guard<mutex> lock(dialerMutex);
+    stopDialer.store(true);
+  }
+
+  // wakeup sleeping dialer
+  dialerCv.notify_all();
+
+  // wait for startup dialer to terminate
   if (dialer.joinable()) { dialer.join(); }
 
   p2p.Stop();

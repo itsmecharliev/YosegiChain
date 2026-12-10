@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <poll.h>
 #include <fcntl.h>
+#include <chrono>
 
 using namespace std;
 
@@ -98,9 +99,9 @@ void P2PServer::Start() {
 }
 
 void P2PServer::Stop() {
-  // prevent new worker and discovery thread registration
+  // prevent new thread and socket registration
   {
-    scoped_lock lock(WorkerThreadsMutex, DiscoveryThreadsMutex);
+    scoped_lock lock(WorkerThreadsMutex, DiscoveryThreadsMutex, PeersMutex);
 
     if (!Running.exchange(false)) return;
   }
@@ -228,7 +229,10 @@ void P2PServer::ListenLoop() {
     }
 
     // register connection
-    AddPeer(fd, inet_ntoa(peerAddr.sin_addr));
+    if (!AddPeer(fd, inet_ntoa(peerAddr.sin_addr))) {
+      close(fd);
+      break;
+    }
     Events.Add("p2p inbound peer from: " + string(inet_ntoa(peerAddr.sin_addr)));
 
     // send GetBlocks. bidirectional sync
@@ -246,6 +250,82 @@ void P2PServer::ListenLoop() {
   }
 }
 
+// establish a connection with timeout and cancellation
+bool P2PServer::ConnectWithTimeout(int fd, const string& ip, uint16_t port) {
+  if (!Running.load()) { return false; }
+
+  // configure remote address
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+
+  if (inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) <= 0) { return false; }
+
+  // obtain original socket flags
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0) { return false; }
+
+  // temporarily enable non-blocking I/O
+  if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) { return false; }
+
+  // initiate connection
+  int result = connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+
+  // connection did not complete immediately
+  if (result < 0) {
+    if (errno != EINPROGRESS) return false;
+
+    pollfd pfd{};
+    pfd.fd = fd;
+    pfd.events = POLLOUT;
+
+    // max connection attempt duration
+    auto deadline = chrono::steady_clock::now() + chrono::seconds(3);
+
+    while (Running.load()) {
+      auto now = chrono::steady_clock::now();
+      auto remaining = chrono::duration_cast<chrono::milliseconds>(deadline - now).count();
+
+      if (remaining <= 0) { return false; }
+
+      // check for shutdown at most every 100ms
+      int timeout = static_cast<int>(min<long long>(remaining, 100));
+
+      int ready = poll(&pfd, 1, timeout);
+
+      if (!Running.load()) return false;
+
+      if (ready < 0) {
+        if (errno == EINTR) { continue; }
+
+        return false;
+      }
+
+      if (ready == 0) { continue; }
+
+      // determine whether connect succeeded
+      int error = 0;
+      socklen_t len = sizeof(error);
+
+      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) < 0) { return false; }
+
+      if (error != 0) { return false; }
+
+      if (!(pfd.revents & POLLOUT)) { return false; }
+
+      result = 0;
+      break;
+    }
+  }
+
+  if (result != 0 || !Running.load()) { return false; }
+
+  // restore original blocking behavior
+  if (fcntl(fd, F_SETFL, flags) < 0) { return false; }
+
+  return true;
+}
+
 bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   // check for running
   if (!Running.load()) { return false; }
@@ -254,35 +334,24 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   int fd = socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0) return false;
 
-  // fill in address
-  sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(port);
-
-  // parse ip
-  if (inet_pton(AF_INET, ip.c_str(), &addr.sin_addr) <=0) {
-    close(fd);
-    return false;
-  }
-
-  // connect to remote peer
-  if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-    close(fd);
-    return false;
-  }
-
-  // verify server is still connected
-  if (!Running.load()) {
+  // establish connection with timeout
+  if (!ConnectWithTimeout(fd, ip, port)) {
     close(fd);
     return false;
   }
 
   // register connection
-  AddPeer(fd, ip + ":" + to_string(port));
-  AddKnownPeer(ip + ":" + to_string(port));
-  Events.Add("p2p outbound peer " + ip + ":" + to_string(port));
+  string address = ip + ":" + to_string(port);
 
-  // send GetBlocks. sync chain on connect
+  if (!AddPeer(fd, address)) {
+    close(fd);
+    return false;
+  }
+
+  AddKnownPeer(address);
+  Events.Add("p2p outbound peer " + address);
+
+  // request blockchain
   SendFrame(fd, MakeFrame(MessageType::GetBlocks, ""));
 
   // send PeerList
@@ -322,10 +391,15 @@ void P2PServer::BroadcastFrame(const string& frame) {
   }
 }
 
-// register new connection
-void P2PServer::AddPeer(int fd, const string& addr) {
+// register new connection only while server is running
+bool P2PServer::AddPeer(int fd, const string& addr) {
   lock_guard<mutex> lock(PeersMutex);
+
+  if (!Running.load()) { return false; }
+
   Peers[fd] = addr;
+
+  return true;
 }
 
 // drop finished connection

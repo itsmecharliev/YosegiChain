@@ -68,11 +68,12 @@ class P2PServer {
     bool StartDiscoveryDial(const std::string& ip, uint16_t port);
     void SendFrame(int fd, const std::string& frame);
     void BroadcastFrame(const std::string& frame);
-    void AddPeer(int fd, const std::string& addr);
+    bool AddPeer(int fd, const std::string& addr);
     void RemovePeer(int fd);
     std::string PeerName(int fd);
     std::string KnownPeersPayload();
     bool IsConnected(const std::string& addr);
+    bool ConnectWithTimeout(int fd, const std::string& ip, uint16_t port);
     void ProcessFrame(int fd, const std::string& frame, std::vector<Block>& pendingBlocks);
 };
 
