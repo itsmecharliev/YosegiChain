@@ -112,10 +112,18 @@ void P2PServer::Stop() {
 
   // unblock existing peer socket operations
   {
-    lock_guard<mutex> lock(PeersMutex);
+    vector<shared_ptr<PeerConnection>> peers;
 
-    for (const auto& [fd, addr] : Peers) {
-      shutdown(fd, SHUT_RDWR);
+    {
+      lock_guard<mutex> lock(PeersMutex);
+
+      for (const auto& [fd, peer] : Peers) {
+        peers.push_back(peer);
+      }
+    }
+
+    for (const auto& peer : peers) {
+      ShutdownPeer(peer);
     }
   }
 
@@ -142,10 +150,18 @@ void P2PServer::Stop() {
 
   // shut down remaining peer connections
   {
-    lock_guard<mutex> lock(PeersMutex);
+    vector<shared_ptr<PeerConnection>> peers;
 
-    for (const auto& [fd, addr] : Peers) {
-      shutdown(fd, SHUT_RDWR);
+    {
+      lock_guard<mutex> lock(PeersMutex);
+
+      for (const auto& [fd, peer] : Peers) {
+        peers.push_back(peer);
+      }
+    }
+
+    for (const auto& peer : peers) {
+      ShutdownPeer(peer);
     }
   }
 
@@ -239,15 +255,13 @@ void P2PServer::ListenLoop() {
     // initialize peer communication
     if (!SendFrame(fd, MakeFrame(MessageType::GetBlocks, "")) ||
         !SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()))) {
-      RemovePeer(fd);
-      close(fd);
+      ClosePeer(fd);
       continue;
     }
 
     // hand off managed connection handler
     if (!StartConnectionHandler(fd)) {
-      RemovePeer(fd);
-      close(fd);
+      ClosePeer(fd);
       break;
     }
   }
@@ -357,15 +371,13 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   // initialize peer communication
   if (!SendFrame(fd, MakeFrame(MessageType::GetBlocks, "")) ||
       !SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()))) {
-    RemovePeer(fd);
-    close(fd);
+    ClosePeer(fd);
     return false;
   }
 
   // hand off managed connection handler
   if (!StartConnectionHandler(fd)) {
-    RemovePeer(fd);
-    close(fd);
+    ClosePeer(fd);
     return false;
   }
 
@@ -382,28 +394,76 @@ void P2PServer::BroadcastMissingBlocksRequest() {
   BroadcastFrame(MakeFrame(MessageType::GetBlocks, ""));
 }
 
-// send entire frame to one peer
+// locate the connection before transmitting
 bool P2PServer::SendFrame(int fd, const string& frame) {
+  auto peer = FindPeer(fd);
+
+  if (!peer) { return false; }
+
+  return SendFrame(peer, frame);
+}
+
+// serialize and transmit an entire frame
+bool P2PServer::SendFrame(const shared_ptr<PeerConnection>& peer, const string& frame) {
+  lock_guard<mutex> lock(peer->SendMutex);
+
+  if (peer->Closed || !Running.load()) { return false; }
+
   size_t totalSent = 0;
 
+  auto deadline = chrono::steady_clock::now() + chrono::seconds(3);
+
+  // invalidate the connection on transmission failure
+  auto fail = [&]() {
+    shutdown(peer->Fd, SHUT_RDWR);
+    peer->Closed = true;
+    return false;
+  };
+
   while (totalSent < frame.size()) {
-    // stop transmitting during shutdown
-    if (!Running.load()) { return false; }
+    if (!Running.load()) { return fail(); }
+    if (chrono::steady_clock::now() >= deadline) { return fail(); }
 
-    ssize_t n = send(fd, frame.data() + totalSent, frame.size() + totalSent, 0);
+    ssize_t n = send(
+        peer->Fd,
+        frame.data() + totalSent,
+        frame.size() - totalSent,
+        MSG_DONTWAIT);
 
-    // handle transmission errors
-    if (n < 0) {
-      if (errno == EINTR) { continue; }
-
-      return false;
+    // successful transmission
+    if (n > 0) {
+      totalSent += static_cast<size_t>(n);
+      continue;
     }
 
-    // no transmission progress
-    if (n == 0) { return false; }
+    // no progress
+    if (n == 0) { return fail(); }
 
-    // update number of bytes sent
-    totalSent += static_cast<size_t>(n);
+    // interrupted system call
+    if (errno == EINTR) { continue; }
+
+    // socket temporarily unavailable
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+      pollfd pfd{};
+      pfd.fd = peer->Fd;
+      pfd.events = POLLOUT;
+
+      int ready = poll(&pfd, 1, 100);
+
+      if (ready < 0) {
+        if (errno == EINTR) { continue; }
+        return fail();
+      }
+
+      if (ready > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) { 
+        return fail();
+      }
+
+      continue;
+    }
+
+    // unrecoverable transmission error
+    return fail();
   }
 
   return true;
@@ -411,10 +471,21 @@ bool P2PServer::SendFrame(int fd, const string& frame) {
 
 // send a frame to every connected peer
 void P2PServer::BroadcastFrame(const string& frame) {
-  lock_guard<mutex> lock(PeersMutex);
+  vector<shared_ptr<PeerConnection>> peers;
 
-  for (const auto& [fd, addr] : Peers) {
-    if (!SendFrame(fd, frame)) { shutdown(fd, SHUT_RDWR); }
+  // snapshot active connections
+  {
+    lock_guard<mutex> lock(PeersMutex);
+    peers.reserve(Peers.size());
+
+    for (const auto& [fd, peer] : Peers) {
+      peers.push_back(peer);
+    }
+  }
+
+  // transmit without holding PeersMutex
+  for (const auto& peer : peers) {
+    SendFrame(peer, frame);
   }
 }
 
@@ -424,9 +495,17 @@ bool P2PServer::AddPeer(int fd, const string& addr) {
 
   if (!Running.load()) { return false; }
 
-  Peers[fd] = addr;
+  return Peers.emplace(fd, make_shared<PeerConnection>(fd, addr)).second;
+}
 
-  return true;
+shared_ptr<P2PServer::PeerConnection> P2PServer::FindPeer(int fd) {
+  lock_guard<mutex> lock(PeersMutex);
+
+  auto it = Peers.find(fd);
+
+  if (it == Peers.end()) { return nullptr; }
+
+  return it->second;
 }
 
 // drop finished connection
@@ -452,7 +531,7 @@ string P2PServer::PeerName(int fd) {
   lock_guard<mutex> lock(PeersMutex);
   auto it = Peers.find(fd);
   if (it == Peers.end()) return "fd " + to_string(fd);
-  return it->second;
+  return it->second->Address;
 }
 
 // create and register a connection handler thread
@@ -504,8 +583,7 @@ void P2PServer::HandleConnection(int fd) {
 
   // close connection
   string name = PeerName(fd);
-  RemovePeer(fd);
-  close(fd);
+  ClosePeer(fd);
   Events.Add("p2p peer disconnected (" + name + ")");
 }
 
@@ -538,14 +616,11 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
 
         for (const auto& block : snapshot) {
           if (!SendFrame(fd, MakeFrame(MessageType::Block, SerializeBlock(block)))) {
-            shutdown(fd, SHUT_RDWR);
             return;
           }
         }
 
-        if (!SendFrame(fd, MakeFrame(MessageType::BlocksEnd, ""))) {
-          shutdown(fd, SHUT_RDWR);
-        }
+        SendFrame(fd, MakeFrame(MessageType::BlocksEnd, ""));
 
         break;
       }
@@ -723,8 +798,8 @@ bool P2PServer::AddKnownPeer(const string& addr) {
 bool P2PServer::IsConnected(const string& addr) {
   lock_guard<mutex> lock(PeersMutex);
 
-  for (const auto& [fd, a] : Peers) {
-    if (a == addr) { return true; }
+  for (const auto& [fd, peer] : Peers) {
+    if (peer->Address == addr) { return true; }
   }
 
   return false;
@@ -736,4 +811,33 @@ string P2PServer::PeerListPayload() {
   if (!known.empty()) { payload += "," + known; }
 
   return payload;
+}
+
+// disable communication without releasing descriptor
+void P2PServer::ShutdownPeer(const shared_ptr<PeerConnection>& peer) {
+  lock_guard<mutex> lock(peer->SendMutex);
+
+  if (!peer->Closed) {
+    shutdown(peer->Fd, SHUT_RDWR);
+    peer->Closed = true;
+  }
+}
+
+// remove connection and release its socket
+void P2PServer::ClosePeer(int fd) {
+  auto peer = FindPeer(fd);
+
+  if (!peer) { return; }
+
+  {
+    lock_guard<mutex> lock(peer->SendMutex);
+
+    if (!peer->Closed) {
+      shutdown(peer->Fd, SHUT_RDWR);
+      peer->Closed = true;
+    }
+
+    RemovePeer(fd);
+    close(fd);
+  }
 }

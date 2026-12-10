@@ -9,6 +9,7 @@
 #include <map>  // mapping fd -> ip:port
 #include <set>
 #include <thread>
+#include <memory>
 #include "../core/Block.h"
 #include "../core/Blockchain.h"
 #include "../core/EventLog.h"
@@ -50,7 +51,19 @@ class P2PServer {
     std::vector<std::thread> DiscoveryThreads;
     std::mutex DiscoveryThreadsMutex;
 
-    std::map<int, std::string> Peers;
+    // active peer connection state
+    struct PeerConnection {
+      int Fd;
+      std::string Address;
+
+      std::mutex SendMutex;
+      bool Closed = false;
+
+      PeerConnection(int fd, const std::string& addr) : Fd(fd), Address(addr) {}
+    };
+
+    // active peer registry
+    std::map<int, std::shared_ptr<PeerConnection>> Peers;
     std::mutex PeersMutex;
 
     // advertised "ip:port"
@@ -66,7 +79,6 @@ class P2PServer {
     void HandleConnection(int fd);
     bool StartConnectionHandler(int fd);
     bool StartDiscoveryDial(const std::string& ip, uint16_t port);
-    bool SendFrame(int fd, const std::string& frame);
     void BroadcastFrame(const std::string& frame);
     bool AddPeer(int fd, const std::string& addr);
     void RemovePeer(int fd);
@@ -75,6 +87,12 @@ class P2PServer {
     bool IsConnected(const std::string& addr);
     bool ConnectWithTimeout(int fd, const std::string& ip, uint16_t port);
     void ProcessFrame(int fd, const std::string& frame, std::vector<Block>& pendingBlocks);
+
+    std::shared_ptr<PeerConnection> FindPeer(int fd);
+    bool SendFrame(int fd, const std::string& frame);
+    bool SendFrame(const std::shared_ptr<PeerConnection>& peer, const std::string& frame);
+    void ShutdownPeer(const std::shared_ptr<PeerConnection>& peer);
+    void ClosePeer(int fd);
 };
 
 #endif
