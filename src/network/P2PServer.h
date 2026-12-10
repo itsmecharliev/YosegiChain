@@ -66,7 +66,7 @@ class P2PServer {
     void HandleConnection(int fd);
     bool StartConnectionHandler(int fd);
     bool StartDiscoveryDial(const std::string& ip, uint16_t port);
-    void SendFrame(int fd, const std::string& frame);
+    bool SendFrame(int fd, const std::string& frame);
     void BroadcastFrame(const std::string& frame);
     bool AddPeer(int fd, const std::string& addr);
     void RemovePeer(int fd);

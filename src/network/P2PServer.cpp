@@ -14,15 +14,16 @@
 #include <poll.h>
 #include <fcntl.h>
 #include <chrono>
+#include <utility>
 
 using namespace std;
 
 // Initiate
-P2PServer::P2PServer(Blockchain& chain, EventLog& events, uint16_t listenPort, const std::string& myIp)
+P2PServer::P2PServer(Blockchain& chain, EventLog& events, uint16_t listenPort, const string& myIp)
   : Chain(chain),
     Events(events),
     ListenPort(listenPort),
-    MyAddress(myIp + ":" + std::to_string(listenPort)),
+    MyAddress(myIp + ":" + to_string(listenPort)),
     ListenFd(-1),
     Running(false)
 {}
@@ -235,11 +236,13 @@ void P2PServer::ListenLoop() {
     }
     Events.Add("p2p inbound peer from: " + string(inet_ntoa(peerAddr.sin_addr)));
 
-    // send GetBlocks. bidirectional sync
-    SendFrame(fd, MakeFrame(MessageType::GetBlocks, ""));
-
-    // send PeerList
-    SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()));
+    // initialize peer communication
+    if (!SendFrame(fd, MakeFrame(MessageType::GetBlocks, "")) ||
+        !SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()))) {
+      RemovePeer(fd);
+      close(fd);
+      continue;
+    }
 
     // hand off managed connection handler
     if (!StartConnectionHandler(fd)) {
@@ -351,11 +354,13 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   AddKnownPeer(address);
   Events.Add("p2p outbound peer " + address);
 
-  // request blockchain
-  SendFrame(fd, MakeFrame(MessageType::GetBlocks, ""));
-
-  // send PeerList
-  SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()));
+  // initialize peer communication
+  if (!SendFrame(fd, MakeFrame(MessageType::GetBlocks, "")) ||
+      !SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()))) {
+    RemovePeer(fd);
+    close(fd);
+    return false;
+  }
 
   // hand off managed connection handler
   if (!StartConnectionHandler(fd)) {
@@ -377,9 +382,31 @@ void P2PServer::BroadcastMissingBlocksRequest() {
   BroadcastFrame(MakeFrame(MessageType::GetBlocks, ""));
 }
 
-// send a frame to one peer
-void P2PServer::SendFrame(int fd, const string& frame) {
-  send(fd, frame.data(), frame.size(), 0);
+// send entire frame to one peer
+bool P2PServer::SendFrame(int fd, const string& frame) {
+  size_t totalSent = 0;
+
+  while (totalSent < frame.size()) {
+    // stop transmitting during shutdown
+    if (!Running.load()) { return false; }
+
+    ssize_t n = send(fd, frame.data() + totalSent, frame.size() + totalSent, 0);
+
+    // handle transmission errors
+    if (n < 0) {
+      if (errno == EINTR) { continue; }
+
+      return false;
+    }
+
+    // no transmission progress
+    if (n == 0) { return false; }
+
+    // update number of bytes sent
+    totalSent += static_cast<size_t>(n);
+  }
+
+  return true;
 }
 
 // send a frame to every connected peer
@@ -387,7 +414,7 @@ void P2PServer::BroadcastFrame(const string& frame) {
   lock_guard<mutex> lock(PeersMutex);
 
   for (const auto& [fd, addr] : Peers) {
-    send(fd, frame.data(), frame.size(), 0);
+    if (!SendFrame(fd, frame)) { shutdown(fd, SHUT_RDWR); }
   }
 }
 
@@ -417,12 +444,12 @@ void P2PServer::RemovePeer(int fd) {
 string P2PServer::PeerName(int fd) {
   // prefer advertised address "ip:port" over "ip"
   {
-    std::lock_guard<mutex> lock(FdToRealAddressMutex);
+    lock_guard<mutex> lock(FdToRealAddressMutex);
     auto it = FdToRealAddress.find(fd);
     if (it != FdToRealAddress.end()) return it->second;
   }
   // fallback
-  std::lock_guard<mutex> lock(PeersMutex);
+  lock_guard<mutex> lock(PeersMutex);
   auto it = Peers.find(fd);
   if (it == Peers.end()) return "fd " + to_string(fd);
   return it->second;
@@ -508,10 +535,18 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
       // peer request our chain
       case MessageType::GetBlocks: {
         auto snapshot = Chain.Snapshot();
+
         for (const auto& block : snapshot) {
-          SendFrame(fd, MakeFrame(MessageType::Block, SerializeBlock(block)));
+          if (!SendFrame(fd, MakeFrame(MessageType::Block, SerializeBlock(block)))) {
+            shutdown(fd, SHUT_RDWR);
+            return;
+          }
         }
-        SendFrame(fd, MakeFrame(MessageType::BlocksEnd, ""));
+
+        if (!SendFrame(fd, MakeFrame(MessageType::BlocksEnd, ""))) {
+          shutdown(fd, SHUT_RDWR);
+        }
+
         break;
       }
       // peer send us one block in response to our request
@@ -585,9 +620,9 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
         // split on ','. Each token is "ip:port"
         while (start < payload.size()) {
           size_t comma = payload.find(',', start);
-          std::string addr = payload.substr(start,
-              comma == std::string::npos ? std::string::npos : comma - start);
-          start = (comma == std::string::npos) ? payload.size() : comma + 1;
+          string addr = payload.substr(start,
+              comma == string::npos ? string::npos : comma - start);
+          start = (comma == string::npos) ? payload.size() : comma + 1;
 
           // skip self, already known, or already connected
           if (addr == MyAddress)   { continue; }
@@ -595,7 +630,7 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
           // send peer's advertised address
           if (first) {
             {
-              std::lock_guard<std::mutex> lock(FdToRealAddressMutex);
+              lock_guard<mutex> lock(FdToRealAddressMutex);
               FdToRealAddress[fd] = addr;
             }
             AddKnownPeer(addr);
@@ -609,17 +644,17 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
 
           // dial the new peer
           auto colon = addr.rfind(':');
-          if (colon == std::string::npos) continue;
+          if (colon == string::npos) continue;
           try {
-            std::string ip = addr.substr(0, colon);
-            uint16_t port = static_cast<uint16_t>(std::stoul(addr.substr(colon + 1)));
+            string ip = addr.substr(0, colon);
+            uint16_t port = static_cast<uint16_t>(stoul(addr.substr(colon + 1)));
 
             // dial discovered peer using managed thread
             if (StartDiscoveryDial(ip, port)) {
               Events.Add("p2p discovered peer " + addr + "; dialing");
             }
           }
-          catch (const std::exception&) {
+          catch (const exception&) {
             // skip
           }
 
@@ -632,14 +667,14 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
         break;
     }
   }
-  catch (const std::exception& e) {
+  catch (const exception& e) {
     Events.Add("p2p dropped malformed frame from " + PeerName(fd) + ": " + e.what()); }
 }
 
 // snapshot of connected peers
-std::vector<std::pair<int, std::string>> P2PServer::PeerList() {
+vector<pair<int, string>> P2PServer::PeerList() {
   // snapshot fds under the lock then resolve name outside
-  std::vector<int> fds;
+  vector<int> fds;
 
   {
     lock_guard<mutex> lock(PeersMutex);
@@ -650,11 +685,11 @@ std::vector<std::pair<int, std::string>> P2PServer::PeerList() {
     }
   }
 
-  std::vector<std::pair<int, std::string>> out;
-  std::set<std::string> seen;
+  vector<pair<int, string>> out;
+  set<string> seen;
  
   for (int fd : fds) {
-    std::string name = PeerName(fd);
+    string name = PeerName(fd);
 
     if (seen.insert(name).second) { out.push_back({fd, name}); }
   }
@@ -662,9 +697,9 @@ std::vector<std::pair<int, std::string>> P2PServer::PeerList() {
   return out;
 }
 
-std::string P2PServer::KnownPeersPayload() {
-  std::lock_guard<std::mutex> lock(KnownPeersMutex);
-  std::string out;
+string P2PServer::KnownPeersPayload() {
+  lock_guard<mutex> lock(KnownPeersMutex);
+  string out;
  
   for (const auto& addr : KnownPeers) {
     if (!out.empty()) { out += ','; }
@@ -674,8 +709,8 @@ std::string P2PServer::KnownPeersPayload() {
   return out;
 }
 
-bool P2PServer::AddKnownPeer(const std::string& addr) {
-  std::lock_guard<std::mutex> lock(KnownPeersMutex);
+bool P2PServer::AddKnownPeer(const string& addr) {
+  lock_guard<mutex> lock(KnownPeersMutex);
 
   if (KnownPeers.count(addr))   { return false; } // already known
   if (KnownPeers.size() >= 16)  { return false; } // cap
@@ -685,8 +720,8 @@ bool P2PServer::AddKnownPeer(const std::string& addr) {
   return true;
 }
 
-bool P2PServer::IsConnected(const std::string& addr) {
-  std::lock_guard<std::mutex> lock(PeersMutex);
+bool P2PServer::IsConnected(const string& addr) {
+  lock_guard<mutex> lock(PeersMutex);
 
   for (const auto& [fd, a] : Peers) {
     if (a == addr) { return true; }
@@ -695,9 +730,9 @@ bool P2PServer::IsConnected(const std::string& addr) {
   return false;
 }
 
-std::string P2PServer::PeerListPayload() {
-  std::string payload = MyAddress;
-  std::string known = KnownPeersPayload();
+string P2PServer::PeerListPayload() {
+  string payload = MyAddress;
+  string known = KnownPeersPayload();
   if (!known.empty()) { payload += "," + known; }
 
   return payload;
