@@ -808,7 +808,7 @@ bool P2PServer::IsConnected(const string& addr) {
     auto it = FdToRealAddress.find(fd);
 
     if (it != FdToRealAddress.end()) {
-      if (peer->Address == addr) { return true; }
+      if (it->second == addr) { return true; }
     }
     else if (peer->Address == addr) { return true; }
   }
@@ -893,9 +893,9 @@ bool P2PServer::RegisterPeerIdentity(int fd, const string& addr) {
 
     if (peer->Closed) { continue; }
 
-    bool outboundPreferred = peer->Outbound == preferOutbound;
-    bool winnerPreferred = winner->Outbound != preferOutbound;
-    if (!winner || (outboundPreferred && winnerPreferred)) {
+    bool candidatePreferred = peer->Outbound == preferOutbound;
+    bool winnerNotPreferred = winner && winner->Outbound != preferOutbound;
+    if (!winner || (candidatePreferred && winnerNotPreferred)) {
       winner = peer;
     }
   }
