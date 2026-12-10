@@ -55,11 +55,13 @@ class P2PServer {
     struct PeerConnection {
       int Fd;
       std::string Address;
+      bool Outbound;
 
       std::mutex SendMutex;
       bool Closed = false;
 
-      PeerConnection(int fd, const std::string& addr) : Fd(fd), Address(addr) {}
+      PeerConnection(int fd, const std::string& addr, bool outbound)
+                    : Fd(fd), Address(addr), Outbound(outbound) {}
     };
 
     // active peer registry
@@ -80,12 +82,14 @@ class P2PServer {
     bool StartConnectionHandler(int fd);
     bool StartDiscoveryDial(const std::string& ip, uint16_t port);
     void BroadcastFrame(const std::string& frame);
-    bool AddPeer(int fd, const std::string& addr);
+    bool AddPeer(int fd, const std::string& addr, bool outbound);
     void RemovePeer(int fd);
     std::string PeerName(int fd);
+    std::mutex PeerIdentityMutex;
     std::string KnownPeersPayload();
     bool IsConnected(const std::string& addr);
     bool ConnectWithTimeout(int fd, const std::string& ip, uint16_t port);
+    bool RegisterPeerIdentity(int fd, const std::string& addr);
     void ProcessFrame(int fd, const std::string& frame, std::vector<Block>& pendingBlocks);
 
     std::shared_ptr<PeerConnection> FindPeer(int fd);

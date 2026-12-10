@@ -246,7 +246,7 @@ void P2PServer::ListenLoop() {
     }
 
     // register connection
-    if (!AddPeer(fd, inet_ntoa(peerAddr.sin_addr))) {
+    if (!AddPeer(fd, inet_ntoa(peerAddr.sin_addr), false)) {
       close(fd);
       break;
     }
@@ -347,9 +347,17 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   // check for running
   if (!Running.load()) { return false; }
 
+  string address = ip + ":" + to_string(port);
+
+  // reject self-connections
+  if (address == MyAddress) { return false; }
+
+  // avoid unnecessary connections
+  if (IsConnected(address)) { return true; }
+
   // create TCP socket
   int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) return false;
+  if (fd < 0) { return false; }
 
   // establish connection with timeout
   if (!ConnectWithTimeout(fd, ip, port)) {
@@ -358,9 +366,7 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   }
 
   // register connection
-  string address = ip + ":" + to_string(port);
-
-  if (!AddPeer(fd, address)) {
+  if (!AddPeer(fd, address, true)) {
     close(fd);
     return false;
   }
@@ -490,12 +496,12 @@ void P2PServer::BroadcastFrame(const string& frame) {
 }
 
 // register new connection only while server is running
-bool P2PServer::AddPeer(int fd, const string& addr) {
+bool P2PServer::AddPeer(int fd, const string& addr, bool outbound) {
   lock_guard<mutex> lock(PeersMutex);
 
   if (!Running.load()) { return false; }
 
-  return Peers.emplace(fd, make_shared<PeerConnection>(fd, addr)).second;
+  return Peers.emplace(fd, make_shared<PeerConnection>(fd, addr, outbound)).second;
 }
 
 shared_ptr<P2PServer::PeerConnection> P2PServer::FindPeer(int fd) {
@@ -699,19 +705,19 @@ void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pending
               comma == string::npos ? string::npos : comma - start);
           start = (comma == string::npos) ? payload.size() : comma + 1;
 
-          // skip self, already known, or already connected
-          if (addr == MyAddress)   { continue; }
 
-          // send peer's advertised address
+          // first entry is sender's advertised identity
           if (first) {
-            {
-              lock_guard<mutex> lock(FdToRealAddressMutex);
-              FdToRealAddress[fd] = addr;
-            }
-            AddKnownPeer(addr);
             first = false;
+
+            if (!RegisterPeerIdentity(fd, addr)) { return; }
+
+            AddKnownPeer(addr);
             continue;
           }
+
+          // skip self in subsequent gossip entries
+          if (addr == MyAddress)   { continue; }
 
           // gossip target. skip if already connected, else record and dial in background
           if (IsConnected(addr))   { continue; }
@@ -796,10 +802,15 @@ bool P2PServer::AddKnownPeer(const string& addr) {
 }
 
 bool P2PServer::IsConnected(const string& addr) {
-  lock_guard<mutex> lock(PeersMutex);
+  scoped_lock lock(PeersMutex, FdToRealAddressMutex);
 
   for (const auto& [fd, peer] : Peers) {
-    if (peer->Address == addr) { return true; }
+    auto it = FdToRealAddress.find(fd);
+
+    if (it != FdToRealAddress.end()) {
+      if (peer->Address == addr) { return true; }
+    }
+    else if (peer->Address == addr) { return true; }
   }
 
   return false;
@@ -840,4 +851,63 @@ void P2PServer::ClosePeer(int fd) {
     RemovePeer(fd);
     close(fd);
   }
+}
+
+// register advertised identity and resolve duplicates
+bool P2PServer::RegisterPeerIdentity(int fd, const string& addr) {
+  lock_guard<mutex> identityLock(PeerIdentityMutex);
+
+  auto current = FindPeer(fd);
+
+  if (!current || !Running.load()) { return false; }
+
+  // reject connections advertising own identity
+  if (addr == MyAddress) {
+    ShutdownPeer(current);
+    return false;
+  }
+
+
+  // register identity and snapshot matching connections
+  vector<shared_ptr<PeerConnection>> matches;
+  {
+    scoped_lock lock(PeersMutex, FdToRealAddressMutex);
+    FdToRealAddress[fd] = addr;
+
+    for (const auto& [otherFd, peer] : Peers) {
+      auto it = FdToRealAddress.find(otherFd);
+
+      if (it != FdToRealAddress.end() && it->second == addr) {
+        matches.push_back(peer);
+      }
+    }
+  }
+
+  // determine preferred connection direction
+  bool preferOutbound = MyAddress < addr;
+
+  // select a usable connection
+  shared_ptr<PeerConnection> winner;
+  for (const auto& peer : matches) {
+    lock_guard<mutex> lock(peer->SendMutex);
+
+    if (peer->Closed) { continue; }
+
+    bool outboundPreferred = peer->Outbound == preferOutbound;
+    bool winnerPreferred = winner->Outbound != preferOutbound;
+    if (!winner || (outboundPreferred && winnerPreferred)) {
+      winner = peer;
+    }
+  }
+
+  if (!winner) { return false; }
+
+  // close redundant connections of opposite direction
+  for (const auto& peer : matches) {
+    if (peer != winner && peer->Outbound != winner->Outbound) {
+      ShutdownPeer(peer);
+    }
+  }
+
+  return current == winner || current->Outbound == winner->Outbound;
 }
