@@ -1,20 +1,22 @@
 #include "P2PServer.h"
 #include "Protocol.h"
 
-#include <arpa/inet.h>
+// standard library
+#include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
-#include <iostream>
+#include <exception>
+#include <utility>
+
+// POSIX networking and socket
+#include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
-#include <sstream>
+#include <poll.h>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
-#include <algorithm>
-#include <poll.h>
-#include <fcntl.h>
-#include <chrono>
-#include <utility>
 
 using namespace std;
 
@@ -37,7 +39,7 @@ P2PServer::~P2PServer() {
 void P2PServer::Start() {
   if (Running.load()) return; // If already running, do nothing
 
-  // Create TCP socket
+  // Create TCP listening socket
   ListenFd = socket(AF_INET, SOCK_STREAM, 0);
   if (ListenFd < 0) {
     Events.Add("p2p socket failed: " + string(strerror(errno)));
@@ -54,7 +56,7 @@ void P2PServer::Start() {
   addr.sin_addr.s_addr = INADDR_ANY;
   addr.sin_port = htons(ListenPort);
 
-  // bind
+  // bind to listening port
   if (::bind(ListenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
     Events.Add("p2p port bind fail "
         + to_string(ListenPort)
@@ -65,7 +67,7 @@ void P2PServer::Start() {
     return;
   }
 
-  // listen
+  // listen with backlog of 8
   if (listen(ListenFd, 8) < 0) {
     Events.Add("p2p listen failed: " + string(strerror(errno)));
 
@@ -92,6 +94,7 @@ void P2PServer::Start() {
     ListenerThread = thread([this] { ListenLoop(); });
   }
   catch (...) {
+    // restore server state if thread creation fails
     Running.store(false);
     close(ListenFd);
     ListenFd = -1;
@@ -99,18 +102,20 @@ void P2PServer::Start() {
   }
 }
 
+// stop network activity and release server resources
 void P2PServer::Stop() {
   // prevent new thread and socket registration
   {
     scoped_lock lock(WorkerThreadsMutex, DiscoveryThreadsMutex, PeersMutex);
 
+    // return if server already stopped
     if (!Running.exchange(false)) return;
   }
 
   // unblock the listener's accept
   if (ListenFd >= 0) { shutdown(ListenFd, SHUT_RDWR); }
 
-  // unblock existing peer socket operations
+  // snapshot connections before getting individual send locks
   {
     vector<shared_ptr<PeerConnection>> peers;
 
@@ -122,6 +127,7 @@ void P2PServer::Stop() {
       }
     }
 
+    // interrupt active peer communication
     for (const auto& peer : peers) {
       ShutdownPeer(peer);
     }
@@ -178,6 +184,7 @@ void P2PServer::Stop() {
   }
 }
 
+// accept and initialize inbound connections
 void P2PServer::ListenLoop() {
   // display address and port information
   Events.Add("p2p listening on 0.0.0.0: " + to_string(ListenPort));
@@ -206,10 +213,10 @@ void P2PServer::ListenLoop() {
       break;
     }
 
-    // handle socket errors
+    // stop on socket errors or invalid descriptors
     if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) { break; }
-    // no incoming connection
 
+    // no incoming connection
     if (!(pfd.revents & POLLIN)) continue;
 
     sockaddr_in peerAddr{}; // client address output
@@ -218,7 +225,7 @@ void P2PServer::ListenLoop() {
     // accept
     int fd = accept(ListenFd, reinterpret_cast<sockaddr*>(&peerAddr), &len);
 
-    // if accept fails: exit if shutting down, otherwise retry
+    // handle temporary accept failures without stopping listener
     if (fd < 0) {
       if (!Running.load()) break;
 
@@ -237,7 +244,7 @@ void P2PServer::ListenLoop() {
       break;
     }
 
-    // ensure accepted socket uses blocking I/O
+    // ensure blocking receive operations on accepted socket
     int flags = fcntl(fd, F_GETFL, 0);
 
     if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
@@ -245,14 +252,14 @@ void P2PServer::ListenLoop() {
       continue;
     }
 
-    // register connection
+    // register connection as inbound connection
     if (!AddPeer(fd, inet_ntoa(peerAddr.sin_addr), false)) {
       close(fd);
       break;
     }
     Events.Add("p2p inbound peer from: " + string(inet_ntoa(peerAddr.sin_addr)));
 
-    // initialize peer communication
+    // request peer's blockchain and advertise known peers
     if (!SendFrame(fd, MakeFrame(MessageType::GetBlocks, "")) ||
         !SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()))) {
       ClosePeer(fd);
@@ -282,7 +289,7 @@ bool P2PServer::ConnectWithTimeout(int fd, const string& ip, uint16_t port) {
   int flags = fcntl(fd, F_GETFL, 0);
   if (flags < 0) { return false; }
 
-  // temporarily enable non-blocking I/O
+  // temporarily enable non-blocking connection
   if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) { return false; }
 
   // initiate connection
@@ -312,6 +319,7 @@ bool P2PServer::ConnectWithTimeout(int fd, const string& ip, uint16_t port) {
 
       if (!Running.load()) return false;
 
+      // retry interrupted polling operations
       if (ready < 0) {
         if (errno == EINTR) { continue; }
 
@@ -343,6 +351,7 @@ bool P2PServer::ConnectWithTimeout(int fd, const string& ip, uint16_t port) {
   return true;
 }
 
+// establish and initialize outbound peer connection
 bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   // check for running
   if (!Running.load()) { return false; }
@@ -352,7 +361,7 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   // reject self-connections
   if (address == MyAddress) { return false; }
 
-  // avoid unnecessary connections
+  // treat existing connection as successful dial attempt
   if (IsConnected(address)) { return true; }
 
   // create TCP socket
@@ -365,7 +374,7 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
     return false;
   }
 
-  // register connection
+  // register socket as outbound connection
   if (!AddPeer(fd, address, true)) {
     close(fd);
     return false;
@@ -374,7 +383,7 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   AddKnownPeer(address);
   Events.Add("p2p outbound peer " + address);
 
-  // initialize peer communication
+  // request peer's blockchain and advertise known peers
   if (!SendFrame(fd, MakeFrame(MessageType::GetBlocks, "")) ||
       !SendFrame(fd, MakeFrame(MessageType::PeerList, PeerListPayload()))) {
     ClosePeer(fd);
@@ -390,12 +399,12 @@ bool P2PServer::DialPeer(const string& ip, uint16_t port) {
   return true;
 }
 
-// broadcast to push new block
+// announce newly appended block to all connected peers
 void P2PServer::BroadcastNewBlock(const Block& block) {
   BroadcastFrame(MakeFrame(MessageType::NewBlock, SerializeBlock(block)));
 }
 
-// broadcast to pull missing blocks
+// request full blockchain from all connected peers
 void P2PServer::BroadcastMissingBlocksRequest() {
   BroadcastFrame(MakeFrame(MessageType::GetBlocks, ""));
 }
@@ -409,14 +418,16 @@ bool P2PServer::SendFrame(int fd, const string& frame) {
   return SendFrame(peer, frame);
 }
 
-// serialize and transmit an entire frame
+// transmit complete frame with per-connection sync and timeout
 bool P2PServer::SendFrame(const shared_ptr<PeerConnection>& peer, const string& frame) {
+  // prevent concurrent transmissions from interleaving frame contents
   lock_guard<mutex> lock(peer->SendMutex);
 
   if (peer->Closed || !Running.load()) { return false; }
 
   size_t totalSent = 0;
 
+  // max connection attempt duration
   auto deadline = chrono::steady_clock::now() + chrono::seconds(3);
 
   // invalidate the connection on transmission failure
@@ -426,17 +437,19 @@ bool P2PServer::SendFrame(const shared_ptr<PeerConnection>& peer, const string& 
     return false;
   };
 
+  // continue transmitting until full frame submitted
   while (totalSent < frame.size()) {
     if (!Running.load()) { return fail(); }
     if (chrono::steady_clock::now() >= deadline) { return fail(); }
 
+    // use non-blocking sends without changing socket behavior
     ssize_t n = send(
         peer->Fd,
         frame.data() + totalSent,
         frame.size() - totalSent,
         MSG_DONTWAIT);
 
-    // successful transmission
+    // track transmission progress, including partial writes
     if (n > 0) {
       totalSent += static_cast<size_t>(n);
       continue;
@@ -454,6 +467,7 @@ bool P2PServer::SendFrame(const shared_ptr<PeerConnection>& peer, const string& 
       pfd.fd = peer->Fd;
       pfd.events = POLLOUT;
 
+      // limit polling interval
       int ready = poll(&pfd, 1, 100);
 
       if (ready < 0) {
@@ -461,6 +475,7 @@ bool P2PServer::SendFrame(const shared_ptr<PeerConnection>& peer, const string& 
         return fail();
       }
 
+      // stop on socket errors, hangups, or invalid descriptors
       if (ready > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) { 
         return fail();
       }
@@ -475,7 +490,7 @@ bool P2PServer::SendFrame(const shared_ptr<PeerConnection>& peer, const string& 
   return true;
 }
 
-// send a frame to every connected peer
+// announce new block to every connected peer
 void P2PServer::BroadcastFrame(const string& frame) {
   vector<shared_ptr<PeerConnection>> peers;
 
@@ -499,11 +514,13 @@ void P2PServer::BroadcastFrame(const string& frame) {
 bool P2PServer::AddPeer(int fd, const string& addr, bool outbound) {
   lock_guard<mutex> lock(PeersMutex);
 
+  // prevent socket registration after shutdown begins
   if (!Running.load()) { return false; }
 
   return Peers.emplace(fd, make_shared<PeerConnection>(fd, addr, outbound)).second;
 }
 
+// retrieve registered connected by socket descriptor
 shared_ptr<P2PServer::PeerConnection> P2PServer::FindPeer(int fd) {
   lock_guard<mutex> lock(PeersMutex);
 
@@ -511,21 +528,26 @@ shared_ptr<P2PServer::PeerConnection> P2PServer::FindPeer(int fd) {
 
   if (it == Peers.end()) { return nullptr; }
 
+  // preserve connection object's lifetime outside registry lock
   return it->second;
 }
 
 // drop finished connection
 void P2PServer::RemovePeer(int fd) {
+  // remove connect from active peer registry
   {
     lock_guard<mutex> lock(PeersMutex);
     Peers.erase(fd);
   }
+
+  // remove associated advertised listening address
   {
     lock_guard<mutex> lock(FdToRealAddressMutex);
     FdToRealAddress.erase(fd);
   }
 }
 
+// resolve human-readable identifier for peer connection
 string P2PServer::PeerName(int fd) {
   // prefer advertised address "ip:port" over "ip"
   {
@@ -547,6 +569,7 @@ bool P2PServer::StartConnectionHandler(int fd) {
   // do not create new workers during shutdown
   if (!Running.load()) { return false; }
 
+  // retain thread so it can be joined during shutdown
   WorkerThreads.emplace_back([this, fd] { HandleConnection(fd); });
 
   return true;
@@ -559,11 +582,13 @@ bool P2PServer::StartDiscoveryDial(const string& ip, uint16_t port) {
   // do not create discovery threads during shutdown
   if (!Running.load()) { return false; }
 
+  // perform outbound connection attempt in a background thread
   DiscoveryThreads.emplace_back([this, ip, port] { DialPeer(ip, port); });
 
   return true;
 }
 
+// receive and process incoming frames for individual peer connection
 void P2PServer::HandleConnection(int fd) {
   string buffer;
   char chunk[4096];
@@ -574,6 +599,7 @@ void P2PServer::HandleConnection(int fd) {
     ssize_t n = recv(fd, chunk, sizeof(chunk), 0);
     if (n <= 0) break;  // at 0, closed, at < 0, error
 
+    // accumulate incoming bytes until complete frames available
     buffer.append(chunk, static_cast<size_t>(n));
 
     // extract newline-terminated frames from the buffer
@@ -593,6 +619,7 @@ void P2PServer::HandleConnection(int fd) {
   Events.Add("p2p peer disconnected (" + name + ")");
 }
 
+// interpret incoming protocol frame and dispatch its message type
 void P2PServer::ProcessFrame(int fd, const string& frame, vector<Block>& pendingBlocks) {
   try {
     // exit on empty
@@ -769,19 +796,23 @@ vector<pair<int, string>> P2PServer::PeerList() {
   vector<pair<int, string>> out;
   set<string> seen;
  
+  // resolve peer identities without holding registry lock
   for (int fd : fds) {
     string name = PeerName(fd);
 
+    // suppress duplicate peer names
     if (seen.insert(name).second) { out.push_back({fd, name}); }
   }
 
   return out;
 }
 
+// serialize known peer addresses for network discovery
 string P2PServer::KnownPeersPayload() {
   lock_guard<mutex> lock(KnownPeersMutex);
   string out;
  
+  // separate advertised addresses with commas
   for (const auto& addr : KnownPeers) {
     if (!out.empty()) { out += ','; }
     out += addr;
@@ -790,6 +821,7 @@ string P2PServer::KnownPeersPayload() {
   return out;
 }
 
+// record previously unknown peer address
 bool P2PServer::AddKnownPeer(const string& addr) {
   lock_guard<mutex> lock(KnownPeersMutex);
 
@@ -801,24 +833,31 @@ bool P2PServer::AddKnownPeer(const string& addr) {
   return true;
 }
 
+// check whether registered connection matches peer address
 bool P2PServer::IsConnected(const string& addr) {
+  // protect both registries during peer identity comparison
   scoped_lock lock(PeersMutex, FdToRealAddressMutex);
 
   for (const auto& [fd, peer] : Peers) {
     auto it = FdToRealAddress.find(fd);
 
+    // prefer advertised listening address
     if (it != FdToRealAddress.end()) {
       if (it->second == addr) { return true; }
     }
+    // fall back
     else if (peer->Address == addr) { return true; }
   }
 
   return false;
 }
 
+// construct peer discovery payload beginning with local identity
 string P2PServer::PeerListPayload() {
   string payload = MyAddress;
   string known = KnownPeersPayload();
+
+  // append known addresses after sender's listening address
   if (!known.empty()) { payload += "," + known; }
 
   return payload;
@@ -828,6 +867,7 @@ string P2PServer::PeerListPayload() {
 void P2PServer::ShutdownPeer(const shared_ptr<PeerConnection>& peer) {
   lock_guard<mutex> lock(peer->SendMutex);
 
+  // prevent repeated shutdown operations and further transmissions
   if (!peer->Closed) {
     shutdown(peer->Fd, SHUT_RDWR);
     peer->Closed = true;
@@ -841,13 +881,16 @@ void P2PServer::ClosePeer(int fd) {
   if (!peer) { return; }
 
   {
+    // prevent transmissions during final socket cleanup
     lock_guard<mutex> lock(peer->SendMutex);
 
+    // disable communication if shutdown has no already occured
     if (!peer->Closed) {
       shutdown(peer->Fd, SHUT_RDWR);
       peer->Closed = true;
     }
 
+    // remove registry entries before releasing descriptor
     RemovePeer(fd);
     close(fd);
   }
@@ -855,6 +898,7 @@ void P2PServer::ClosePeer(int fd) {
 
 // register advertised identity and resolve duplicates
 bool P2PServer::RegisterPeerIdentity(int fd, const string& addr) {
+  // serialize identity registration and duplicate selection
   lock_guard<mutex> identityLock(PeerIdentityMutex);
 
   auto current = FindPeer(fd);
@@ -900,6 +944,7 @@ bool P2PServer::RegisterPeerIdentity(int fd, const string& addr) {
     }
   }
 
+  // no usable connection remains
   if (!winner) { return false; }
 
   // close redundant connections of opposite direction
@@ -909,5 +954,6 @@ bool P2PServer::RegisterPeerIdentity(int fd, const string& addr) {
     }
   }
 
+  // allow processing to continue for connections in retained direction
   return current == winner || current->Outbound == winner->Outbound;
 }
