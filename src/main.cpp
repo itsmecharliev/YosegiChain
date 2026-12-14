@@ -1,31 +1,37 @@
 #include "./core/Blockchain.h"
-#include "./network/P2PServer.h"
 #include "./core/ChainStore.h"
 #include "./core/EventLog.h"
+#include "./network/P2PServer.h"
 #include "./ui/Dashboard.h"
 
+#include <atomic>
+#include <cctype>
 #include <chrono>
-#include <cstdlib>
+#include <condition_variable>
+#include <csignal>
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#include <fstream>
 #include <iostream>
+#include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
-#include <cstring>
-#include <stdexcept>
-#include <cctype>
-#include <fstream>
+#include <utility>
 #include <vector>
-#include <atomic>
-#include <condition_variable>
-#include <mutex>
-#include <csignal>
 
 using namespace std;
 
-// prototypes
+/* prototypes */
+// application argument parsing
 static uint16_t ParsePort(const char* s);
+// plain terminal interface
 static int RunPlainMenu(Blockchain&, P2PServer&, EventLog&, const std::string&, uint16_t, const std::string&);
+// blockchain operations
 static void MineOne(Blockchain& chain, P2PServer& p2p, EventLog& events);
 static void ExportChain(const vector<Block>& chain, uint16_t port, EventLog& events);
+// plain terminal handlers
 static void DoView(Blockchain& chain, const string& input, EventLog& events);
 static void DoSync(P2PServer& p2p, EventLog& events);
 static void DoPeers(P2PServer& p2p, EventLog& events);
@@ -34,8 +40,9 @@ static void DoExport(Blockchain& chain, uint16_t myPort, EventLog& events);
 static void DoCheck(Blockchain& chain, const string& chainPath, EventLog& events);
 static void DoReload(Blockchain& chain, const string& chainPath, EventLog& events);
 
+// initialize node, run selected interface, and coordinate shutdown
 int main(int argc, char** argv) {
-  // prevent broken socket writes from terminating node
+  // prevent broken socket writes from terminating local node
   signal(SIGPIPE, SIG_IGN);
 
   // look for ncurses flag
@@ -48,7 +55,7 @@ int main(int argc, char** argv) {
     else { args.push_back(a); }
   }
 
-  // verify proper arguments
+  // verify proper arguments: local and initial peer listening addresses
   if (args.size() != 5) {
     cerr << "Usage: " << argv[0]
          << " [-nc] <your_ip> <your_port> <peer_ip> <peer_port>\n"
@@ -59,11 +66,13 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  // extract local and initial peer endpoint information
   string myIp = args[1];
   uint16_t myPort;
   string peerIp = args[3];
   uint16_t peerPort;
 
+  // validate and conver supplied port numbers
   try {
     myPort = ParsePort(args[2].c_str());
     peerPort = ParsePort(args[4].c_str());
@@ -73,12 +82,20 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  // use port-specific file for persistent blockchain storage
   string chainPath = "chain_" + to_string(myPort) + ".ndjson";
+
+  // local persisted blockchain or initialize new chain
   Blockchain chain(chainPath);
 
+  // initialize shared event log and networking subsystem
   EventLog events; // log events. default: 20 entries, EchoToStdout = true
   P2PServer p2p(chain, events, myPort, myIp);
+
+  // register initial peer address for network discovery
   p2p.AddKnownPeer(peerIp + ":" + to_string(peerPort));
+
+  // start accepting inbound peer connections
   p2p.Start();
 
   // startup dialer cancellation
@@ -86,7 +103,9 @@ int main(int argc, char** argv) {
   mutex dialerMutex;
   condition_variable dialerCv;
 
+  // attempt to connect to initial peer in a background thread
   thread dialer([&p2p, &stopDialer, &dialerMutex, &dialerCv, peerIp, peerPort] {
+    // ewrey unril connection succeeds or shutdown is requested
     while (!stopDialer.load()) {
       bool connected = p2p.DialPeer(peerIp, peerPort);
       if (connected) { break; }
@@ -97,6 +116,7 @@ int main(int argc, char** argv) {
     }
   });
 
+  // run selected user interface on main thread
   int rc;
 
   if (useNcurses) {
@@ -118,7 +138,9 @@ int main(int argc, char** argv) {
   // wait for startup dialer to terminate
   if (dialer.joinable()) { dialer.join(); }
 
+  // stop network activity and join managed networking threads
   p2p.Stop();
+
   return rc;
 }
 
@@ -126,18 +148,24 @@ int main(int argc, char** argv) {
 static uint16_t ParsePort(const char* s) {
   size_t pos = 0;
   unsigned long v;
+
+  // convert suppolied argument to an unsigned integer
   try {
     v = stoul(s, &pos);
   }
   catch (const out_of_range&) { throw runtime_error(string("too large: '") + s + "'"); }
   catch (const exception&) { throw runtime_error(string("not a number: '") + s + "'"); }
 
+  // reject unexpected characters after numeric value
   if (pos != strlen(s)) throw runtime_error(string("trailing characters: '") + s + "'");
+
+  // require a nonzero port within 16-bit port range
   if (v == 0 || v > 65535) throw runtime_error(string("out of range (1-65535): '") + s + "'");
 
   return static_cast<uint16_t>(v);
 }
 
+// run interactive plain terminal interface
 static int RunPlainMenu(Blockchain& chain, P2PServer& p2p, EventLog& events,
                         const string& myIp, uint16_t myPort, const string& chainPath) {
   string input;
@@ -146,10 +174,13 @@ static int RunPlainMenu(Blockchain& chain, P2PServer& p2p, EventLog& events,
     cout << "\n[M]ine [V]iew [S]ync [P]eers [I]nfo "
          << "[E]xport [C]heck [R]eload [Q]uit\n> ";
 
-    if (!getline(cin, input)) break;
-    if (input.empty()) continue;
+    if (!getline(cin, input)) break;  // exit on closed or failed input stream
+    if (input.empty()) continue;      // ignore empty commands
 
+    // normalize command character for case-insensitive input
     char c = static_cast<char>(tolower(static_cast<unsigned char>(input[0])));
+
+    // command handler
     switch (c) {
       case 'm': MineOne(chain, p2p, events); break;
       case 'v': DoView(chain, input, events); break;
@@ -167,18 +198,21 @@ static int RunPlainMenu(Blockchain& chain, P2PServer& p2p, EventLog& events,
   return 0;
 }
 
-// [M]ine: mine one block
+// [M]ine: mine one block and announce chain tip
 static void MineOne(Blockchain& chain, P2PServer& p2p, EventLog& events) {
-  // update local blockchain
+  // determine next block index
   auto snapshot = chain.Snapshot();
   uint32_t nextIndex = snapshot.empty() ? 1 : snapshot.back().GetIndex() + 1;
 
+  // mine and append local block
   Block block(nextIndex, "Block " + to_string(nextIndex) + " Data");
   chain.AddBlock(block);
 
+  // broadcast current chain tip to peers
   Block tip = chain.Snapshot().back();
   p2p.BroadcastNewBlock(tip);
 
+  // push block index and abbreviated hashes to events
   events.Add("[node] mined block " + to_string(nextIndex) + "\n"
   + "this Hash: " + tip.GetHash().substr(0, 16) + "...\n"
   + "prevHash:  " + tip.prevHash.substr(0, 16) + "...\n");
@@ -186,18 +220,23 @@ static void MineOne(Blockchain& chain, P2PServer& p2p, EventLog& events) {
 
 // Write human-readable dump to export_<port>_<ts>.txt
 static void ExportChain(const vector<Block>& chain, uint16_t port, EventLog& events) {
+  // construct node-specific, timestamped export filename
   auto now = chrono::system_clock::now();
   auto ts = chrono::system_clock::to_time_t(now);
   string filename = "export_" + to_string(port) + "_" + to_string(ts) + ".txt";
 
+  // open export file for writing
   ofstream out(filename);
   if (!out) {
     cout << "[export] cannot open " << filename << " for writing" << endl;
     return;
   }
 
+  // write node port and blockchain length
   out << "chain export for port " << port << endl
       << "blocks: " << chain.size() << endl << endl;
+
+  // write complete fields of each block
   for (const auto& b : chain) {
     out << "block #" << b.GetIndex() << endl
         << " time:     " << b.GetTime() << endl
@@ -212,9 +251,11 @@ static void ExportChain(const vector<Block>& chain, uint16_t port, EventLog& eve
 
 // '[V]iew': compact chain, '[V] <n>': detailed block n
 static void DoView(Blockchain& chain, const string& input, EventLog& events) {
+  // extract optional block number following the command
   string rest = input.size() > 1 ? input.substr(1) : "";
   size_t start = rest.find_first_not_of(" \t");
 
+  // display compact chains ummary when no block number is supplied
   if (start == string::npos) {
     auto snap = chain.Snapshot();
     events.Add("chain (" + to_string(snap.size()) + " blocks):");
@@ -229,10 +270,13 @@ static void DoView(Blockchain& chain, const string& input, EventLog& events) {
     return;
   }
 
+  // parse the requested block number and search chain snapshot
   try {
     int n = stoi(rest.substr(start));
     auto snap = chain.Snapshot();
     bool found = false;
+
+    // display complete fields of requested block
     for (const auto& b : snap) {
       if (b.GetIndex() == static_cast<uint32_t>(n)) {
         events.Add("block #" + to_string(b.GetIndex())
@@ -267,8 +311,10 @@ static void DoPeers(P2PServer& p2p, EventLog& events) {
     return;
   }
 
+  // report number of displayed peers
   events.Add("peers (" + to_string(peers.size()) + "):");
 
+  // display each peer's resolved address and local socket descriptor
   for (const auto& [fd, addr] : peers) {
     events.Add(" " + addr + " (fd " + to_string(fd) + ")");
   }
@@ -278,9 +324,13 @@ static void DoPeers(P2PServer& p2p, EventLog& events) {
 static void DoInfo(Blockchain& chain, P2PServer& p2p, const string& myIp, uint16_t myPort, EventLog& events) {
   auto snap = chain.Snapshot();
 
+  // display node's advertised listening address
   events.Add("my address: " + myIp + ":" + to_string(myPort));
+
+  // display current blockchain length
   events.Add("chain length: " + to_string(snap.size()) + " blocks");
 
+  // display complete hash of current chain tip
   if (!snap.empty()) { events.Add("tip hash: " + snap.back().GetHash()); }
  
   events.Add("peers: " + to_string(p2p.PeerList().size()));
@@ -296,6 +346,7 @@ static void DoCheck(Blockchain& chain, const string& chainPath, EventLog& events
   // check chain in memory
   auto mem = chain.Snapshot();
   auto memResult = Blockchain::ValidateChain(mem);
+
   if (memResult.valid) {
     events.Add("[check] chain in memory OK (" + to_string(mem.size()) + " blocks)");
   }
@@ -320,8 +371,10 @@ static void DoCheck(Blockchain& chain, const string& chainPath, EventLog& events
   }
 }
 
+// [R]eload: replace in-memory blockchain with validated disk chain
 static void DoReload(Blockchain& chain, const string& chainPath, EventLog& events) {
   try {
+    // load and validate persisted blockchain before replacement
     auto fresh = chainstore::LoadFromFile(chainPath);
     auto result = Blockchain::ValidateChain(fresh);
 
@@ -331,6 +384,7 @@ static void DoReload(Blockchain& chain, const string& chainPath, EventLog& event
           + " blocks from disk, validated OK");
     }
     else {
+      // preserve in-memory chain if disk validation fails
       events.Add("[reload] chain in disk INVALID at block #"
           + to_string(result.failedIndex) + ": " + result.reason
           + "; keeping chain in memory");
