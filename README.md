@@ -17,13 +17,13 @@ The name is based on yosegi-zaiku, a Japanese mosaic woodwork technique develope
 - **Optional nCurses Dashboard** - live panes for chain, peers, events
 
 ## Quick Start
-This program is currently primarily supporting Linux only. macOS may work(I developed on macOS but tested on Linux and developed for Linux) but not fully supported.
+This program supports both macOS and Linux. The applicated was developed on macOS but tested on both live Linux systems and live macOS systems.
 
 #### Requirements:
 C++17 Compiler, POSIX (macOS/Linux), ncurses development library
 
-#### Dependencies recommended:
-g++, make, libncurses-dev
+#### Dependencies required:
+`g++`, `make`, `libncurses-dev`
 
 #### To make:
 Make sure your current directory is inside the 'src/' folder.
@@ -39,24 +39,24 @@ g++ -std=c++17 -pthread -lncurses -O2 -Wall -Wextra main.cpp core/*.cpp cryptogr
 ```
 
 #### Arguments:
-```<your_ip> <your_port> <peer_ip> <peer_port>```
+```[-nc] <your_ip> <your_port> <peer_ip> <peer_port>```
 
 #### nCurses
-To use nCurses dashboard, include flag ```-nc```
+To use nCurses dashboard, include the optional flag ```-nc```
 
 #### How to run 2 nodes:
 (These are example IPs)\
-  ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```\
-  ```./TestChain 127.0.0.1 6002 127.0.0.1 6001```
+Node A: ```./TestChain -nc 127.0.0.1 6001 127.0.0.1 6002```\
+Node B: ```./TestChain -nc 127.0.0.1 6002 127.0.0.1 6001```
 
 #### How to run 4 nodes:
 (These are example IPs)\
-  ```./TestChain 127.0.0.1 6001 127.0.0.1 6002```\
-  ```./TestChain 127.0.0.1 6002 127.0.0.1 6003```\
-  ```./TestChain 127.0.0.1 6003 127.0.0.1 6004```\
-  ```./TestChain 127.0.0.1 6004 127.0.0.1 6001```
+Node A: ```./TestChain -nc 127.0.0.1 6001 127.0.0.1 6002```\
+Node B: ```./TestChain -nc 127.0.0.1 6002 127.0.0.1 6003```\
+Node C: ```./TestChain -nc 127.0.0.1 6003 127.0.0.1 6004```\
+Node D: ```./TestChain -nc 127.0.0.1 6004 127.0.0.1 6001```
 
-Each node starts with one seed peer. Peer gossip allows nodes to discover and connect to additional nodes. To see the peers in the plain menu, use `p`. The nCurses dashboard displays connects peers in the peers pane.
+Each node starts with one seed peer. Peer gossip allows nodes to discover and connect to additional nodes. To see the peers in the plain menu, use `p`. The nCurses dashboard automatically displays connected peers in the peers pane.
 
 #### Plain menu (default)
 | Key | Action |
@@ -117,7 +117,7 @@ I chose to adopt a valid chain first and foremost. There is a case where a valid
 Upon pondering, I realized that a block takes a large amount of time to mine in production-grade blockchains. That means, we can easily keep local chain until a node presents a longer valid chain. A single additional block being mined that results in another tie is unlikely due to set difficulty in production-grade blockchains.
 #### Atomic writes
 This helps deal with the risk of crashes mid-write. The initial thought was due to my development setup. As I primarily tested with emulated VMs(developed on ARM with testing on X86_64), I wanted to improve the reliability of persistant storage.
-#### EventLog instead of cout
+#### EventLog instead of `cout`
 The default menu is the interactive terminal menu. To simplify the output storing, I have it pushed to an EventLog that can be accessed by both the plain menu and nCurses dashboard.
 
 ## Project Structure and Timeline
